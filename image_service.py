@@ -20,6 +20,45 @@ from activity_catalog import CATALOG
 ACTIVITIES = {item['id']: item['image_prompt'] for item in CATALOG}
 PERSON_ACTIVITIES = {key for key,prompt in ACTIVITIES.items() if re.search(r'\b(person|people|friends|hands?|human)\b',prompt)}
 
+# Human scenes use a new cache namespace; existing object-only artwork stays reusable.
+FIGURE_POLICY_VERSION = 'warm-activity-v2-complete-figures'
+OBJECT_SCENES = {
+    'yoga': 'a yoga mat, two yoga blocks and a folded towel in an airy room',
+    'walk': 'a quiet garden footpath under leafy trees with an empty bench',
+    'natural_breath': 'an empty reading chair with a cushion beside an open window and a small plant',
+    'body_scan': 'a cozy unoccupied sofa, a neatly folded blanket and soft window light',
+    'shoulder_roll': 'an empty wooden chair with a plain cushion beside a tidy desk and a potted plant',
+    'hand_stretch': 'a clear wooden desk with a soft wrist cushion and a small plant',
+    'ankle_mobility': 'an empty chair beside a soft rug and a pair of slippers placed on the floor',
+    'wall_stretch': 'a clear sunlit wall beside a yoga mat and a small plant',
+    'window_sun': 'an empty armchair beside a sunny window with soft curtains',
+    'cloud_watch': 'soft clouds drifting above a quiet park bench',
+    'water_watch': 'a riverside bench behind a safe railing with gentle ripples on the water',
+    'garden_walk': 'a flat garden path surrounded by flowers and green plants',
+    'photo_walk': 'fallen leaves along a quiet sidewalk with a small camera resting on a bench',
+    'plant_care': 'a potted plant, a small watering can and a leaf cloth on a windowsill',
+    'flower_arrange': 'simple flowers in a ceramic vase with a few stems on a wooden table',
+    'warm_water': 'a plain glass of warm water on a quiet kitchen table',
+    'easy_cooking': 'fresh vegetables, a cutting board and a small saucepan in a tidy kitchen',
+    'favorite_song': 'headphones resting beside a music player and a cozy empty chair',
+    'gentle_hum': 'a small music player beside a sunny window and an empty armchair',
+    'slow_sway': 'a small speaker beside an uncluttered cozy living room',
+    'free_doodle': 'a sketchbook with playful doodles and a pencil on a desk',
+    'watercolor': 'soft color swatches on paper beside a brush and a watercolor palette',
+    'origami': 'a few folded pastel paper boats beside colorful paper squares',
+    'clay_play': 'a small rounded clay model with simple modeling tools on a table',
+    'postcard': 'a blank postcard, a pen and a small flower on a desk',
+    'free_journal': 'an open notebook with abstract unreadable marks and a pen under a warm lamp',
+    'desk_corner': 'a tidy desk corner with a notebook, a cup and a plant',
+    'fresh_bedding': 'a neatly made empty bed with soft cream bedding and pillows',
+    'warm_shower': 'a quiet empty bathroom, a shower, folded towels and gentle steam',
+    'soft_blanket': 'a folded blanket and a soft cushion on an empty cream sofa',
+    'screen_break': 'a phone placed face down on a table beside a window overlooking trees',
+    'friendly_chat': 'two empty armchairs around a small table with two warm drinks',
+    'kind_note': 'a small blank note beside a journal, a pen and a cup of tea',
+    'photo_album': 'an open photo album with abstract travel landscapes on a wooden table',
+}
+
 
 class ImageError(Exception):
     pass
@@ -39,8 +78,12 @@ class ImageService:
         self.file_locks = {}
         self.file_store = None
 
+    def cache_version(self, category):
+        policy = FIGURE_POLICY_VERSION if category in PERSON_ACTIVITIES else 'warm-activity-v1'
+        return hashlib.sha256((self.model + ':' + policy + (':'+self.gender if self.gender and category in PERSON_ACTIVITIES else '')).encode()).hexdigest()[:16]
+
     def path(self, category, suffix):
-        version = hashlib.sha256((self.model + ':warm-activity-v1' + (':'+self.gender if self.gender and category in PERSON_ACTIVITIES else '')).encode()).hexdigest()[:16]
+        version = self.cache_version(category)
         path = self.directory / f'{version}-{category}.{suffix}'
         if self.file_store and suffix in ('image', 'json'):
             self.file_store.load(path, refresh=suffix == 'json')
@@ -48,7 +91,7 @@ class ImageService:
 
     def _read(self, category):
         if self.path(category, 'image').exists():
-            return {'status': 'succeeded', 'url': f'/api/activity-images/{category}/file' + ('?profile='+self.gender if self.gender else '')}
+            return {'status': 'succeeded', 'url': f'/api/activity-images/{category}/file?profile={self.gender or "neutral"}&v={self.cache_version(category)}'}
         try:
             value = json.loads(self.path(category, 'json').read_text())
             if value.get('status') == 'succeeded':
@@ -165,6 +208,28 @@ class ImageService:
                 return content
         raise ImageError('图片下载跳转异常。')
 
+    def build_prompt(self, category):
+        human = category in PERSON_ACTIVITIES and self.gender in ('male', 'female') and category != 'warm_shower'
+        scene = ACTIVITIES[category] if human else OBJECT_SCENES.get(category, ACTIVITIES[category])
+        scene = re.sub(r'a close view of\s*', '', scene, flags=re.IGNORECASE)
+        prompt = ('Create a beautiful cozy editorial illustration of '+scene+
+                  '. Soft watercolor and gouache, warm cream background, muted sage green and honey beige, '
+                  'gentle natural light, calm comforting mood, no words, letters, logos or medical claims. '
+                  'Square composition with generous negative space. ')
+        if human:
+            subject = ('two adult men' if self.gender == 'male' else 'two adult women') if category == 'friendly_chat' else ('one adult man' if self.gender == 'male' else 'one adult woman')
+            prompt += ('IMPORTANT: show '+subject+' performing the activity, with each complete, naturally proportioned body visible from head to toes. '
+                       'Every person must have a visible head, neck, torso, two connected arms with hands, and two connected legs with feet. '
+                       'Use a wide full-body view, even for hand-focused activities; keep all body parts inside the image with at least 10 percent margin. '
+                       'Choose a clear pose and furniture placement that do not hide the head or limbs. No close-ups, cropped bodies, missing heads, '
+                       'amputated or detached limbs, floating hands, extra limbs, mannequins, hollow clothes or invisible people. '
+                       'Show only the specified gender, with comfortable everyday clothing. Do not stereotype activity choices.')
+        else:
+            prompt += ('IMPORTANT: this is an object-only still life or empty setting. No people, human faces, human bodies, human hands, '
+                       'body parts, mannequins, dress forms, statues, hollow clothing, or garments arranged in a human silhouette. '
+                       'Do not turn an object scene into a faceless or headless person.')
+        return prompt
+
     def _generate(self, category, task_id=None, remote_url=None):
         try:
             self._write(category, {'status': 'running', 'task_id': task_id, 'remote_url': remote_url})
@@ -174,14 +239,7 @@ class ImageService:
             elif task_id:
                 value = {'id': task_id, 'status': 'running'}
             else:
-                prompt = ('Create a beautiful cozy editorial illustration of ' + ACTIVITIES[category] +
-                          '. Soft watercolor and gouache, warm cream background, muted sage green and honey beige, '
-                          'gentle natural light, calm comforting mood, tasteful composition, no words, no letters, '
-                          'no logos, no medical claims. Square composition with generous negative space.')
-                if self.gender == 'neutral' or category not in PERSON_ACTIVITIES:
-                    prompt += ' IMPORTANT: depict this activity through objects and surroundings only, no people, human faces or human bodies in the image.'
-                elif self.gender:
-                    prompt += ' IMPORTANT: if people are depicted, show only an adult '+('man' if self.gender=='male' else 'woman')+'; do not depict people of another gender. Do not stereotype activity choices.'
+                prompt = self.build_prompt(category)
                 value = self._check_response(requests.post(self.base + '/v1/api/generate', headers=headers,
                     json={'model': self.model, 'prompt': prompt, 'images': [], 'aspectRatio': '1024x1024',
                           'quality': 'auto', 'replyType': 'json'}, timeout=(10, 180)))

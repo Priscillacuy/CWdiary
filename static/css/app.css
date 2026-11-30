@@ -287,10 +287,10 @@ dialog{padding:28px}
 @media(max-width:600px){.activity-plan{padding:16px 12px}.plan-heading{align-items:flex-start;flex-direction:column;gap:3px}.plan-step{grid-template-columns:56px minmax(0,1fr);gap:12px}.plan-step:not(:last-child):before{left:56px}.activity-card{grid-template-columns:minmax(0,1fr);padding:12px;gap:10px}.activity-card img{max-height:126px;object-fit:contain;background:#f5f0e5}.plan-clock{font-size:13px}.plan-clock:after{right:-7px}.activity-plan h3{font-size:22px}.plan-start span{width:100%}}
 
 .activity-visual{min-width:0}
-.activity-visual img{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:#f5f0e5}
+.activity-visual img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#f5f0e5}
 .image-status{display:block;margin-top:7px;font-size:10px;line-height:1.6;color:#9a8b76}
 .image-status button{display:block;font-size:11px;padding:3px 0;text-decoration:underline}
-@media(max-width:600px){.activity-visual img{max-height:180px;aspect-ratio:4/3;object-fit:cover}}
+@media(max-width:600px){.activity-visual img{max-height:180px;aspect-ratio:4/3;object-fit:contain}}
 
 /* Account entry, personal settings and ledger */
 .session-loading .sidebar,.session-loading main,.signed-out .sidebar,.signed-out main{display:none}
@@ -301,3 +301,9 @@ dialog{padding:28px}
 @media(max-width:600px){.sidebar nav{overflow-x:auto;padding-bottom:4px;gap:6px}.nav-item{white-space:nowrap;flex-shrink:0;font-size:13px;padding:10px 12px}.nav-item svg{width:16px}.settings-view{padding-top:12px}.settings-view h1{font-size:28px}.settings-card{padding:20px}.ledger-totals{gap:8px}.ledger-totals section{padding:15px 10px}.ledger-totals strong{font-size:20px}.ledger-totals span{font-size:11px}.ledger-row{flex-wrap:wrap;gap:12px}.ledger-row-actions{width:100%;justify-content:flex-end}.auth-welcome{padding:28px!important}.auth-welcome h1{font-size:28px}.signed-out #auth-dialog{margin-top:23vh;padding:24px;max-height:74dvh}.settings-view .section-heading{align-items:flex-start;gap:12px}.settings-view .section-heading>label{font-size:12px}.settings-view .section-heading input{max-width:140px}.settings-view .section-heading .secondary{font-size:12px;padding:8px 12px}}
 @media(min-width:701px) and (max-width:1000px){.settings-grid{grid-template-columns:minmax(180px,.8fr) minmax(250px,1.2fr)}.settings-card{padding:20px}.security-card{grid-column:1/-1}.security-card form{grid-template-columns:repeat(3,minmax(0,1fr))}.security-card .form-status{grid-column:2/-1}}
 @media(min-width:601px) and (max-width:700px){.settings-grid{grid-template-columns:1fr}}
+
+.activity-visual{position:relative}.activity-visual.is-loading>img{visibility:hidden}
+.activity-loader{position:absolute;inset:0 0 auto;aspect-ratio:1;max-height:calc(100% - 28px);display:flex;align-items:center;justify-content:center;border-radius:12px;background:#fff3e3}
+.activity-loader img{display:block;width:82px;height:82px;max-width:85%;max-height:85%;aspect-ratio:1;object-fit:contain;background:transparent;border-radius:0}
+@media(max-width:600px){.activity-loader{aspect-ratio:4/3}.activity-loader img{width:100px;height:100px}}
+.activity-visual.is-loading .image-status{display:block;text-align:center;text-wrap:balance;line-height:1.7}

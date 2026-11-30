@@ -90,6 +90,7 @@ Object.assign(dictionary,{'标注':'Mark','已标注为不确定':'Marked as unc
 Object.assign(dictionary,{'保存记录':'Save progress','进度已保存，下次进入将继续这一局。':'Progress saved. You can continue this puzzle next time.','已恢复上次保存的进度。':'Your saved progress has been restored.','保存未完成，请检查浏览器储存空间后重试。':'Could not save. Check your browser storage and try again.'});
 Object.assign(dictionary,{'游戏结束':'Game over','不要气馁，下一局又是新的开始。':'Keep your spirits up. A new game is a fresh start.','继续努力，慢慢找到自己的节奏。':'Keep going and find your own rhythm.','休息一下，再来一局吧。':'Take a little break, then try another game.'});
 Object.assign(dictionary,{'最高纪录':'Best score','分数':'Points'});
+Object.assign(dictionary,{'正在生成配图，请耐心等待':'Generating your illustration. Please wait.'});
 const locales={zh:'zh-CN','zh-HK':'zh-HK','zh-TW':'zh-TW',en:'en-US'};
 const converters={'zh-HK':OpenCC.Converter({from:'cn',to:'hk'}),'zh-TW':OpenCC.Converter({from:'cn',to:'twp'})};
 const regional={

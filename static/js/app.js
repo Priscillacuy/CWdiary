@@ -117,6 +117,14 @@ function updatePlanTime(input){
   const [hours,minutes]=input.value.split(':').map(Number),start=hours*60+minutes,plan=input.closest('.activity-plan');let end=start;
   plan.querySelectorAll('.plan-step:not([hidden])').forEach(step=>{const from=start+Number(step.dataset.offset);end=from+Number(step.dataset.duration);step.querySelector('.step-start').textContent=clockLabel(from);step.querySelector('.step-end').textContent='至 '+clockLabel(end);});plan.querySelector('.plan-finish strong').textContent=clockLabel(end);
 }
+function setActivityImageLoading(visual,pending){
+  visual.classList.toggle('is-loading',pending);
+  let loader=visual.querySelector('.activity-loader');
+  if(pending&&!loader){
+    loader=document.createElement('div');loader.className='activity-loader';loader.setAttribute('aria-hidden','true');
+    const animal=document.createElement('img');animal.alt='';animal.src=matchMedia('(prefers-reduced-motion: reduce)').matches?'/static/images/loading/cat-run-poster.webp':'/static/images/loading/cat-run.webp';loader.append(animal);visual.append(loader);
+  }else if(!pending&&loader)loader.remove();
+}
 async function loadActivityImages(target,retry=false){
   const visuals=Array.from(target.querySelectorAll('.activity-visual'));
   if(!visuals.length)return;
@@ -130,18 +138,18 @@ async function loadActivityImages(target,retry=false){
       const status=visual.querySelector('.image-status');status.replaceChildren();
       if(item.status==='succeeded'){
         const img=visual.querySelector('img');
-        img.onload=()=>{if(current())status.textContent='AI 生成配图';};
-        img.onerror=()=>{img.onload=null;img.onerror=null;img.src='/static/images/activities/'+visual.dataset.fallback+'.svg';status.textContent='配图加载失败，暂用示意图';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);};
+        img.onload=()=>{if(current()){setActivityImageLoading(visual,false);status.textContent='AI 生成配图';}};
+        img.onerror=()=>{if(!current())return;setActivityImageLoading(visual,false);img.onload=null;img.onerror=null;img.src='/static/images/activities/'+visual.dataset.fallback+'.svg';status.textContent='配图加载失败，暂用示意图';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);};
         img.alt=visual.dataset.label+' AI 配图';if(img.getAttribute('src')!==item.url)img.src=item.url;
-        if(img.complete&&img.naturalWidth)status.textContent='AI 生成配图';
+        if(img.getAttribute('src')===item.url&&img.complete&&img.naturalWidth){setActivityImageLoading(visual,false);status.textContent='AI 生成配图';}
       }else if(item.status==='failed'){
-        status.textContent=item.error||'配图生成失败，暂用示意图';
+        setActivityImageLoading(visual,false);status.textContent=item.error||'配图生成失败，暂用示意图';
         const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);
-      }else status.textContent=item.status==='unconfigured'?'图片服务未配置 · 活动示意图':'配图生成中… · 暂用示意图';
+      }else if(item.status==='unconfigured'){setActivityImageLoading(visual,false);status.textContent='图片服务未配置 · 活动示意图';}else{setActivityImageLoading(visual,true);status.textContent=AppI18N.t('正在生成配图，请耐心等待');}
     }
   }
   try{
-    visuals.forEach(el=>el.querySelector('.image-status').textContent='正在准备配图…');
+    visuals.forEach(el=>{setActivityImageLoading(el,true);el.querySelector('.image-status').textContent=AppI18N.t('正在生成配图，请耐心等待');});
     let result=await api('/activity-images',{method:'POST',body:{categories,retry}});
     while(current()){
       render(result.images);
@@ -149,7 +157,7 @@ async function loadActivityImages(target,retry=false){
       await new Promise(resolve=>setTimeout(resolve,3000));if(!current())return;
       result=await api('/activity-images?categories='+encodeURIComponent(categories.join(',')));
     }
-  }catch(error){if(current())visuals.forEach(el=>{const status=el.querySelector('.image-status');status.textContent='配图暂未完成，正文与时间线已保留。';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);});}
+  }catch(error){if(current())visuals.forEach(el=>{setActivityImageLoading(el,false);const status=el.querySelector('.image-status');status.textContent='配图暂未完成，正文与时间线已保留。';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);});}
 }
 function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p></section>`;}
 async function analyze(body,target,button){
