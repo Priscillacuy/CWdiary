@@ -30,24 +30,28 @@ window.GameRoom=(()=>{
     const title=document.createElement('span');title.textContent=t('最高纪录');const value=document.createElement('strong');value.textContent=String(puzzleBest);const label=document.createElement('small');label.textContent=t('分数');card.replaceChildren(title,value,label);
   }
   function stopCelebration(){if(!celebration)return;clearInterval(celebration.interval);clearTimeout(celebration.timer);celebration.burst?.reset();celebration.canvas.remove();celebration=null;}
-  function celebrate(kind='confetti',large=false){
+  function celebrate(kind='confetti',large=false,fullScreen=false){
     stopCelebration();
-    const canvas=document.createElement('canvas');canvas.className='game-confetti';canvas.dataset.effect=kind;canvas.dataset.large=String(large);canvas.setAttribute('aria-hidden','true');document.body.append(canvas);
+    const canvas=document.createElement('canvas');canvas.className='game-confetti';canvas.dataset.effect=kind;canvas.dataset.large=String(large);canvas.dataset.fullscreen=String(fullScreen);canvas.setAttribute('aria-hidden','true');document.body.append(canvas);
     const burst=window.confetti.create(canvas,{resize:true,disableForReducedMotion:true});
     const fire=()=>{
-      if(kind==='fireworks'){
+      if(fullScreen){
+        const density=Math.max(.6,Math.min(1,innerWidth/1000)),colors=['#e9b958','#f18c78','#a6c58a','#bcade4','#fff1a8'];
+        for(const x of [.08,.29,.5,.71,.92])burst({particleCount:Math.round(28*density),angle:270,spread:85,startVelocity:30,gravity:.75,ticks:160,scalar:1.15,origin:{x,y:-.02},colors});
+        for(const x of [.04,.96])burst({particleCount:Math.round(70*density),angle:x<.5?60:120,spread:75,startVelocity:Math.min(80,Math.max(48,innerHeight/13)),gravity:.8,ticks:150,scalar:1.2,origin:{x,y:.92},colors});
+      }else if(kind==='fireworks'){
         for(const origin of (large?[{x:.25,y:.3},{x:.5,y:.2},{x:.75,y:.35}]:[{x:.3,y:.35},{x:.7,y:.3}]))burst({particleCount:large?95:50,spread:360,startVelocity:large?52:30,gravity:.55,ticks:large?125:95,scalar:large?1.25:1,shapes:['circle'],origin,colors:['#ffd46b','#ff9678','#b9d596','#c0b5ec','#fff4c9']});
       }else for(const x of [.12,.88])burst({particleCount:32,spread:75,startVelocity:38,gravity:.85,ticks:90,origin:{x,y:.65},colors:['#dba45f','#99af7d','#e7c465','#d58d78','#fff2cc']});
     };
     fire();const current={canvas,burst,interval:setInterval(fire,450)};current.timer=setTimeout(()=>{clearInterval(current.interval);burst.reset();canvas.remove();if(celebration===current)celebration=null;},3600);celebration=current;
   }
-  function complete(game,kind='confetti',large=false){
+  function complete(game,kind='confetti',large=false,fullScreen=false){
     if(awarded.has(game))return;awarded.add(game);
     if(game==='sudoku'){const key=sudoku.puzzle.join('');if(Array.isArray(wins.sudokuRounds)&&wins.sudokuRounds.includes(key))return;wins.sudokuRounds=[...(Array.isArray(wins.sudokuRounds)?wins.sudokuRounds:[]),key].slice(-100);}
     if(game==='puzzle'){if(Array.isArray(wins.puzzleRounds)&&wins.puzzleRounds.includes(puzzleRound))return;wins.puzzleRounds=[...(Array.isArray(wins.puzzleRounds)?wins.puzzleRounds:[]),puzzleRound].slice(-100);}
     if(game!=='puzzle')wins[game]=(Number.isSafeInteger(wins[game])&&wins[game]>0?wins[game]:0)+1;
     if(account)try{localStorage.setItem('cwdiary-game-wins:'+account,JSON.stringify(wins));}catch{}
-    renderWins();celebrate(kind,large);
+    renderWins();celebrate(kind,large,fullScreen);
   }
   function resetMemory(){awarded.delete('memory');clearTimeout(mismatch);mismatch=null;deck=[0,1,2,3,4,5,0,1,2,3,4,5];for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]];}flipped=[];matched=new Set();turns=0;renderMemory();}
   function renderMemory(){
@@ -93,7 +97,7 @@ window.GameRoom=(()=>{
     if(hint&&(sudokuSelected<0||sudoku.puzzle[sudokuSelected]||sudokuCells[sudokuSelected]===sudoku.solution[sudokuSelected]))sudokuSelected=sudokuCells.findIndex((n,i)=>!sudoku.puzzle[i]&&n!==sudoku.solution[i]);
     if(sudokuSelected<0||sudoku.puzzle[sudokuSelected])return;
     const i=sudokuSelected;value=hint?sudoku.solution[i]:value;sudokuCells[i]=value;if(!value||hint)sudokuMarks.delete(i);sudokuError=value&&value!==sudoku.solution[i]?i:-1;
-    if(SudokuEngine.solved(sudokuCells))complete('sudoku');
+    if(SudokuEngine.solved(sudokuCells))complete('sudoku','confetti',true,true);
     renderSudoku(sudokuError>=0?'不要气馁，换个数字试试，也可以点提示。':undefined);
   }
   function addNumber(){const empty=numbers.map((value,index)=>value?-1:index).filter(i=>i>=0);if(empty.length)numbers[empty[Math.floor(Math.random()*empty.length)]]=Math.random()<0.9?2:4;}

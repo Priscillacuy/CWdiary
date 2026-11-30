@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const source=fs.readFileSync(require.resolve('../static/js/games.js'),'utf8').replace('return {setup,leave,enter,setUser};','return {setup,leave,enter,setUser,celebrate,stopCelebration};');
+let calls=[],canvases=[],reset=0,timeout;
+const sandbox={innerWidth:1280,innerHeight:720,Image:class{},AppI18N:{t:v=>v},document:{createElement:()=>({dataset:{},setAttribute(){},remove(){this.removed=true;}}),body:{append:c=>canvases.push(c)}},window:{confetti:{create(){const burst=options=>calls.push(options);burst.reset=()=>reset++;return burst;}}},setInterval:()=>1,clearInterval(){},setTimeout:(fn,ms)=>{timeout={fn,ms};return 2;},clearTimeout(){}};
+vm.runInNewContext(source,sandbox);const game=sandbox.window.GameRoom;
+game.celebrate('confetti',true,true);
+assert.equal(canvases.at(-1).dataset.fullscreen,'true');assert.equal(calls.length,7);
+assert(calls.some(c=>c.origin.x<.1&&c.origin.y<0));assert(calls.some(c=>c.origin.x>.9&&c.origin.y<0));
+assert.equal(calls.filter(c=>c.origin.y===.92).length,2);assert.equal(timeout.ms,3600);
+const fullCount=calls.reduce((n,c)=>n+c.particleCount,0);assert(fullCount>=280);
+timeout.fn();assert(canvases.at(-1).removed);assert(reset>0);
+calls=[];game.celebrate('fireworks');const ordinary=calls.reduce((n,c)=>n+c.particleCount,0);
+calls=[];game.celebrate('fireworks',true);assert(calls.reduce((n,c)=>n+c.particleCount,0)>ordinary*2);assert(calls.every(c=>c.spread===360));
+game.stopCelebration();assert(canvases.at(-1).removed);
+sandbox.innerWidth=390;calls=[];game.celebrate('confetti',true,true);assert(calls.reduce((n,c)=>n+c.particleCount,0)<fullCount);game.stopCelebration();
+console.log('Full-screen Sudoku, large fireworks, cleanup and mobile particle budget passed');
