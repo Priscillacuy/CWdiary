@@ -180,7 +180,7 @@ def create_app(test_config=None):
 
     @app.get('/')
     def index():
-        return render_template('index.html')
+        return render_template('index.html', signed_in=bool(session.get('uid')))
 
     @app.get('/healthz')
     def health():

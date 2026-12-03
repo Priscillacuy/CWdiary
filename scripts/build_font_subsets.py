@@ -2,6 +2,7 @@
 
 Source: Adobe Source Han Sans release/Variable/WOFF2/TTF/SourceHanSansSC-VF.ttf.woff2
 Usage: python scripts/build_font_subsets.py /path/to/official-font.woff2
+Pass --auth-only to build only the small font used on the sign-in screen.
 The modified subsets use the internal family CW Diary Sans under the SIL OFL.
 """
 import concurrent.futures
@@ -69,5 +70,25 @@ def main(source):
     print('Prepared',len(parts),'subsets;',sum(p['bytes'] for p in parts),'bytes total; UI:',parts[0]['bytes'],'bytes',flush=True)
 
 
+def build_auth(source):
+    from opencc import OpenCC
+
+    html = (ROOT/'templates/index.html').read_text()
+    auth = html.split('<dialog id="auth-dialog">', 1)[1].split('</dialog>', 1)[0]
+    auth += (
+        '拥有自己的小角落已有账号？登录注册关闭'
+        '网络好像断了，请稍后再试确认密码不一致'
+        '用户名或密码不正确密码须为8至128位用户名至少3位，密码至少8位'
+        '这个用户名已经有人使用了尝试次数较多，请15分钟后再试'
+        '页面已过期，请刷新后重试云端数据库尚未配置，请联系管理者。'
+    )
+    variants = auth + OpenCC('s2hk').convert(auth) + OpenCC('s2twp').convert(auth)
+    variants += '登入登出帳戶使用者用戶名稱儲存繁體臺灣暱稱'
+    with TTFont(source) as font:
+        points = sorted((set(range(0x20, 0x7f)) | {ord(c) for c in variants}) & set(font.getBestCmap()))
+    DEST.mkdir(parents=True, exist_ok=True)
+    print(build((source, 'auth', points))['bytes'], 'bytes in the sign-in font')
+
+
 if __name__ == '__main__':
-    main(sys.argv[1])
+    (build_auth if '--auth-only' in sys.argv[2:] else main)(sys.argv[1])

@@ -329,3 +329,7 @@ dialog{padding:28px}
 .model-picker button[aria-pressed="true"]{border-color:#a97243;background:#f2d9b6;color:#553922;font-weight:600}
 .model-picker button:disabled{cursor:default}
 @media(max-width:450px){.chat-heading{align-items:flex-start;flex-wrap:wrap}}
+
+@font-face{font-family:"CW Diary Auth";font-style:normal;font-weight:100 900;font-display:swap;src:url("../fonts/source-han-sans/auth.woff2") format("woff2")}
+.signed-out #auth-dialog{--ui-font:"CW Diary Auth","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--sans:var(--ui-font);--serif:var(--ui-font);font-family:var(--ui-font)}
+.auth-password-hint{color:var(--coffee);font-size:12px;line-height:1.5}

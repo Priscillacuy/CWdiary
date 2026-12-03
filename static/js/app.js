@@ -15,7 +15,7 @@ const weekday = s => parseDate(s).toLocaleDateString(AppI18N.locale,{weekday:'lo
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,4000);}
 async function api(path, options={}){
   let response;
-  try{response=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,...options.headers},body:options.body?JSON.stringify(options.body):undefined});}catch(error){throw new Error('连接失败，请检查本地服务后重试；编辑内容仍保留在当前窗口。');}
+  try{response=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,...options.headers},body:options.body?JSON.stringify(options.body):undefined});}catch(error){throw new Error('网络好像断了，请稍后再试');}
   let result;try{result=await response.json();}catch(error){throw new Error('服务响应异常，请稍后重试；编辑内容仍保留在当前窗口。');}
   if(!response.ok){if(response.status===401 && !['/login','/register'].includes(path)){state.user=null;updateProfile();}throw new Error(result.error||'暂时没有完成，请稍后重试');}
   if(result.csrf)state.csrf=result.csrf;
@@ -24,7 +24,19 @@ async function api(path, options={}){
 function updateProfile(populate=true){GameRoom.setUser(state.user?.id);if(!state.user){ReviewChat.reset();RelaxationPlayer.stop();GameRoom.leave();closeLedgerReports();ledgerRequest++;}document.body.classList.remove('session-loading');document.body.classList.toggle('signed-out',!state.user);$('#profile-name').textContent=state.user?state.user.nickname:'登录 / 注册';$('#auth-close').hidden=!state.user;if(state.user){document.querySelector('.profile-button .avatar img').src=state.user.avatar_url;if(populate){setLanguage(state.user.language);populateProfile();}}else{$('#period-result').innerHTML='';openAuth();}}
 function requireUser(){if(state.user)return true;openAuth();return false;}
 function openAuth(){state.register=false;updateAuth();if(!$('#auth-dialog').open)$('#auth-dialog').showModal();}
-function updateAuth(){$('#auth-title').textContent=state.register?'拥有自己的小角落':'回到你的小角落';$('#auth-confirm-wrap').hidden=!state.register;$('#auth-confirm-wrap input').required=state.register;$('#auth-submit').textContent=state.register?'注册':'登录';$('#auth-switch').textContent=state.register?'已有账号？登录':'还没有账号？注册';$('#auth-error').textContent='';$('#auth-form [name=password]').autocomplete=state.register?'new-password':'current-password';}
+function updateAuth(){
+  const password=$('#auth-form [name=password]');
+  $('#auth-title').textContent=state.register?'拥有自己的小角落':'回到你的小角落';
+  $('#auth-confirm-wrap').hidden=!state.register;
+  $('#auth-confirm-wrap input').required=state.register;
+  $('#auth-password-hint').hidden=!state.register;
+  if(state.register)password.setAttribute('aria-describedby','auth-password-hint');
+  else password.removeAttribute('aria-describedby');
+  password.autocomplete=state.register?'new-password':'current-password';
+  $('#auth-submit').textContent=state.register?'注册':'登录';
+  $('#auth-switch').textContent=state.register?'已有账号？登录':'还没有账号？注册';
+  $('#auth-error').textContent='';
+}
 const reviewModelNames={deepseek:'DeepSeek',qwen:'Qwen'};
 let reviewProviders=['deepseek'], preferredReviewModel='deepseek';
 function modelPicker(selection, providers){
@@ -214,7 +226,42 @@ async function analyze(body,target,button){
   const old=button.innerHTML,uid=state.user.id;button.disabled=true;button.textContent='正在复盘…';if(body.entry_id)editorStatus('日记已保存，正在复盘…');
   try{const result=await api('/analyze',{method:'POST',body:{...body,provider,consent:true}});if(state.user?.id!==uid)return;if(body.entry_id&&state.dirty){toast('内容有新修改，请保存后重新复盘');return;}RelaxationPlayer.stop();target.innerHTML=reviewHTML(result.analysis,result.analysis_id);activateReview(target);if(body.entry_id)editorStatus('日记已保存，复盘已完成。');target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(error){if(body.entry_id)editorStatus('日记已保存；复盘未完成：'+error.message+'。可点击“保存并复盘”重试。',true);else toast(error.message);}finally{button.innerHTML=old;button.disabled=false;}
 }
+function setupAuth(){
+  const language=$('#auth-language');
+  language.value=AppI18N.language;
+  language.onchange=event=>AppI18N.set(event.target.value);
+  document.addEventListener('app:translationerror',()=>{
+    if($('#auth-dialog').open)$('#auth-error').textContent='网络好像断了，请稍后再试';
+  });
+  $('#auth-switch').onclick=()=>{state.register=!state.register;updateAuth();};
+  $('#auth-form').onsubmit=async event=>{
+    event.preventDefault();
+    const button=$('#auth-submit');
+    button.disabled=true;
+    let navigating=false;
+    try{
+      const fields={...Object.fromEntries(new FormData(event.target)),language:AppI18N.language};
+      const registering=state.register;
+      if(registering&&fields.password!==fields.confirm_password)throw new Error('确认密码不一致');
+      await api(registering?'/register':'/login',{method:'POST',body:fields});
+      navigating=true;
+      window.location.replace(registering?'/?view=profile':'/');
+    }catch(error){
+      $('#auth-error').textContent=error.message;
+    }finally{
+      if(!navigating)button.disabled=false;
+    }
+  };
+}
+
 async function init(){
+  state.csrf=document.body.dataset.csrf;
+  document.body.removeAttribute('data-csrf');
+  setupAuth();
+  if(document.body.dataset.session!=='active'){
+    openAuth();
+    return;
+  }
   // 图标仅来自本地图标库；页面内容始终进行 HTML 转义。
   document.querySelector('[data-feather="sparkles"]').setAttribute('data-feather','feather');window.feather.replace();
   $('#today').textContent=dateLabel(today())+'　'+weekday(today());
@@ -224,15 +271,14 @@ async function init(){
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$('#'+b.dataset.close).close());
   $('#write').onclick=()=>openEditor();$('#editor-close').onclick=closeEditor;
   $('#editor-dialog').addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
-  $('#auth-switch').onclick=()=>{state.register=!state.register;updateAuth();};
   $('#profile-open').onclick=()=>switchView('profile');
   setupAccountFeatures();GameRoom.setup();
-  $('#auth-form').onsubmit=async e=>{e.preventDefault();$('#auth-submit').disabled=true;try{const fields={...Object.fromEntries(new FormData(e.target)),language:AppI18N.language};if(state.register&&fields.password!==fields.confirm_password)throw new Error('确认密码不一致');const registering=state.register;const result=await api(registering?'/register':'/login',{method:'POST',body:fields});state.user=result.user;updateProfile();$('#auth-dialog').close();e.target.reset();await refresh();switchView(registering?'profile':'diary');}catch(error){$('#auth-error').textContent=error.message;}finally{$('#auth-submit').disabled=false;}};
   $('#filters').onsubmit=e=>e.preventDefault();$('#search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadEntries(),250);};
   ['#period','#mood-filter','#tag-filter'].forEach(s=>$(s).onchange=()=>loadEntries());
   $('#clear-date').onclick=()=>selectDate(state.date);$('#load-more').onclick=()=>loadEntries(true);
   $('#prev-month').onclick=()=>{month.setMonth(month.getMonth()-1);renderCalendar();};$('#next-month').onclick=()=>{month.setMonth(month.getMonth()+1);renderCalendar();};
   $('#trend-range').onchange=drawCharts;window.addEventListener('resize',drawCharts);
+  document.addEventListener('app:translationready',drawCharts);
   $('#entry-form').oninput=()=>{state.dirty=true;editorStatus('');$('#save-state').textContent='未保存';$('#word-count').textContent=$('#entry-content').value.length+' 字';};
   $('#entry-form').onsubmit=async e=>{e.preventDefault();if(state.busy)return;setBusy(true);try{if(await saveEntry()){$('#editor-dialog').close();toast('日记已保存，这一页收好了');}}catch(error){editorStatus('保存未完成：'+error.message,true);}finally{setBusy(false);}};
   $('#delete-entry').onclick=async()=>{if(state.busy||!state.editing)return;if(!await confirmAction('删除这一页？','删除后无法恢复。','删除日记'))return;setBusy(true);try{await api('/entries/'+state.editing,{method:'DELETE'});state.dirty=false;$('#editor-dialog').close();await refresh();toast('已删除');}catch(error){toast(error.message);}finally{setBusy(false);}};
@@ -241,7 +287,22 @@ async function init(){
   document.addEventListener('click',e=>{if(e.target.closest('.regenerate-plan')){if(e.target.closest('#entry-result'))$('#analyze-entry').click();else $('#period-review-form').requestSubmit();}});
   $('#period-review-form').onsubmit=async e=>{e.preventDefault();if($('#review-start').value>$('#review-end').value){toast('开始日期不能晚于结束日期');return;}await analyze({start:$('#review-start').value,end:$('#review-end').value},$('#period-result'),e.target.querySelector('button'));};
   window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});
-  try{const result=await api('/session');state.user=result.user;reviewProviders=result.providers||['deepseek'];updateProfile();await refresh();}catch(error){updateProfile();toast(error.message);emptyEntries();renderCalendar();drawCharts();}
+  try{
+    const result=await api('/session');
+    state.user=result.user;
+    reviewProviders=result.providers||['deepseek'];
+    updateProfile();
+    if(!state.user)return;
+    if(new URLSearchParams(location.search).get('view')==='profile'){
+      history.replaceState(null,'','/');
+      switchView('profile');
+    }
+    await refresh();
+    if(document.fonts)document.fonts.ready.then(drawCharts);
+  }catch(error){
+    updateProfile();
+    if(state.user)toast(error.message);
+    else $('#auth-error').textContent=error.message;
+  }
 }
 init();
-if(document.fonts)document.fonts.ready.then(drawCharts);

@@ -45,7 +45,7 @@ python3 -m venv .venv
 - `.env.example`：不含密钥的配置模板。
 - `instance/diary.sqlite3`：本地数据库；日记为 SQLite 普通文本存储，未做磁盘加密。
 - `app.py`：后端和建表逻辑；`templates/index.html`、`static/css/app.css`、`static/js/app.js`：前端。
-- `static/images/hero.png`：ImageGen 生成的项目插画。实际交付动效为 CSS 动画，不是 GIF 视频生成。
+- `static/images/hero.webp`：ImageGen 生成的项目插画，压缩为 WebP 后仅在登录后延迟加载。
 - `static/vendor/feather.min.js`：本地图标库，MIT 许可证见同目录。
 - `image_service.py`：Grsai 图片后台任务，默认模型 `gpt-image-2.6`。`IMAGE_API_KEY`、`IMAGE_BASE_URL`、`IMAGE_MODEL` 在 `.env` 配置。
 - `instance/activity-images/`：按活动类型和模型缓存的生成图片与任务状态，不含日记正文，随 `instance/` 一起忽略提交。
@@ -141,7 +141,7 @@ python3 -m venv .venv
 
 登录/注册页与个人中心支持简体中文、繁體中文（中國香港）、繁體中文（中國台灣）、English。登录前选择记录在浏览器；注册时记录到账户；个人中心切换后点击保存资料，重新登录继续沿用。日期和金额格式跟随区域。日记正文、标题、昵称及手动账目不改写。复盘按所选语言生成，切换已保存语言会使旧语言复盘失效。
 
-界面转换使用本地 `static/vendor/opencc-cn2t.js`（opencc-js 1.4.2，许可证同目录），无CDN请求；后台使用固定版本 opencc-python-reimplemented，香港采用s2hk、台湾采用s2twp。配音支持独立语言选择：简体普通话用zh、香港粤语用yue、台湾国语用zh、英语用en。台湾选项使用当地繁体字词，没有独立的台湾口音参数。
+选择繁体时才加载本地界面转换脚本 `static/vendor/opencc-cn2t.js`（opencc-js 1.4.2，许可证同目录），无CDN请求；后台使用固定版本 opencc-python-reimplemented，香港采用s2hk、台湾采用s2twp。配音支持独立语言选择：简体普通话用zh、香港粤语用yue、台湾国语用zh、英语用en。台湾选项使用当地繁体字词，没有独立的台湾口音参数。
 
 ## 朗读语言同步
 
@@ -171,4 +171,4 @@ python3 -m venv .venv
 
 ## 统一字体
 
-全站使用用户选定的思源黑体（Adobe Source Han Sans），标题、正文、表单、小游戏及图表标签保持同一家族，沿用原有字号。字体位于 static/fonts/source-han-sans/，SIL OFL许可证同目录；修改后的子集内部命名 CW Diary Sans，避免沿用保留字体名称。官方源：https://github.com/adobe-fonts/source-han-sans/tree/release 。离线工具 scripts/build_font_subsets.py 使用 fonttools[woff] 切分按需加载的 WOFF2，不在部署时下载或构建字体。font-display:swap 保持文本先可读，完整字符覆盖保留在分片中。
+全站使用用户选定的思源黑体（Adobe Source Han Sans），标题、正文、表单、小游戏及图表标签保持同一家族，沿用原有字号。字体位于 static/fonts/source-han-sans/，SIL OFL许可证同目录；修改后的子集内部命名 CW Diary Sans，避免沿用保留字体名称。官方源：https://github.com/adobe-fonts/source-han-sans/tree/release 。离线工具 scripts/build_font_subsets.py 使用 fonttools[woff] 切分按需加载的 WOFF2，不在部署时下载或构建字体。登录页使用单独的常用字子集，可用 `--auth-only` 重新生成。完整字体和工作区脚本在登录后加载。font-display:swap 保持文本先可读，完整字符覆盖保留在分片中。

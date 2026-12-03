@@ -46,8 +46,6 @@ async function loadLedger(){
   }catch(error){if(requestId===ledgerRequest)$('#ledger-status').textContent=error.message;}
 }
 function setupAccountFeatures(){
-  $('#auth-language').value=AppI18N.language;
-  $('#auth-language').onchange=e=>setLanguage(e.target.value);
   $('#profile-language').onchange=e=>setLanguage(e.target.value);
   $('#profile-currency').onchange=()=>{$('#currency-status').textContent='';};
   $('#ledger-preferences-form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type=submit]');button.disabled=true;try{const result=await api('/profile',{method:'PATCH',body:{currency:$('#profile-currency').value}});state.user=result.user;closeLedgerReports();syncLedgerCurrency();resetLedgerForm();await loadLedger();$('#currency-status').textContent='交易货币已保存';}catch(error){$('#currency-status').textContent=error.message;}finally{button.disabled=false;}};
