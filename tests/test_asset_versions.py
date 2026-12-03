@@ -13,7 +13,7 @@ def test_frontend_uses_content_versions_and_revalidates_page(tmp_path):
     response = client.get('/')
     assert response.headers['Cache-Control'] == 'no-store'
     assets = re.findall(r'(?:src|href)="(/static/(?:js|css|vendor)/[^"?]+)\?v=([a-f0-9]+)"', response.text)
-    assert len(assets) == 17
+    assert len(assets) == 19
     for path, version in assets:
         content = (Path(app.static_folder) / path.removeprefix('/static/')).read_bytes()
         assert version == hashlib.sha256(content).hexdigest()[:16]

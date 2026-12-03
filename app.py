@@ -16,6 +16,7 @@ from image_service import ImageService, ACTIVITIES
 from account_features import migrate_accounts, register_account_routes, ANIMALS, CURRENCIES, username_key
 from activity_catalog import CATALOG, BY_ID, DEFAULT_IDS, PROMPT_CHOICES
 from audio_service import register_audio_routes
+from review_chat import register_review_chat
 from language_support import LANGUAGES, review_instruction, localized_text, localize_review
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -203,6 +204,7 @@ def create_app(test_config=None):
         return image_services[user()['gender'] or 'neutral']
 
     register_audio_routes(app, db, login_required, user, profile_key)
+    register_review_chat(app, db, login_required, user, profile_key)
 
     @app.get('/api/session')
     def get_session():

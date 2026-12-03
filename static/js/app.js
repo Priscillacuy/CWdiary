@@ -21,7 +21,7 @@ async function api(path, options={}){
   if(result.csrf)state.csrf=result.csrf;
   return result;
 }
-function updateProfile(populate=true){GameRoom.setUser(state.user?.id);if(!state.user){RelaxationPlayer.stop();GameRoom.leave();closeLedgerReports();ledgerRequest++;}document.body.classList.remove('session-loading');document.body.classList.toggle('signed-out',!state.user);$('#profile-name').textContent=state.user?state.user.nickname:'登录 / 注册';$('#auth-close').hidden=!state.user;if(state.user){document.querySelector('.profile-button .avatar img').src=state.user.avatar_url;if(populate){setLanguage(state.user.language);populateProfile();}}else{$('#period-result').innerHTML='';openAuth();}}
+function updateProfile(populate=true){GameRoom.setUser(state.user?.id);if(!state.user){ReviewChat.reset();RelaxationPlayer.stop();GameRoom.leave();closeLedgerReports();ledgerRequest++;}document.body.classList.remove('session-loading');document.body.classList.toggle('signed-out',!state.user);$('#profile-name').textContent=state.user?state.user.nickname:'登录 / 注册';$('#auth-close').hidden=!state.user;if(state.user){document.querySelector('.profile-button .avatar img').src=state.user.avatar_url;if(populate){setLanguage(state.user.language);populateProfile();}}else{$('#period-result').innerHTML='';openAuth();}}
 function requireUser(){if(state.user)return true;openAuth();return false;}
 function openAuth(){state.register=false;updateAuth();if(!$('#auth-dialog').open)$('#auth-dialog').showModal();}
 function updateAuth(){$('#auth-title').textContent=state.register?'拥有自己的小角落':'回到你的小角落';$('#auth-confirm-wrap').hidden=!state.register;$('#auth-confirm-wrap input').required=state.register;$('#auth-submit').textContent=state.register?'注册':'登录';$('#auth-switch').textContent=state.register?'已有账号？登录':'还没有账号？注册';$('#auth-error').textContent='';$('#auth-form [name=password]').autocomplete=state.register?'new-password':'current-password';}
@@ -72,7 +72,7 @@ function chart(canvas,range,weekly=false){
   for(let i=0;i<range;i++){let d=new Date(start);d.setDate(d.getDate()+i);dates.push(dateISO(d));}
   const values=new Map(state.overview.days.map(d=>[d.date,d.score]));
   const left=AppI18N.language==='en'?64:44,right=14,top=14,bottom=30,w=width-left-right,h=height-top-bottom;
-  ctx.font='11px -apple-system, PingFang SC, sans-serif';ctx.textAlign='right';ctx.fillStyle='#a29180';
+  ctx.font='11px '+getComputedStyle(document.body).fontFamily;ctx.textAlign='right';ctx.fillStyle='#a29180';
   ['低落','疲惫','平静','松弛','开心'].forEach((name,i)=>{const y=top+h-i*h/4;ctx.fillText(AppI18N.t(name),left-9,y+4);ctx.strokeStyle='#eee6da';ctx.setLineDash([2,4]);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();});
   ctx.setLineDash([]);ctx.strokeStyle='#ceb77c';ctx.lineWidth=1.7;let previous=false;const summary=[];
   dates.forEach((day,i)=>{const x=left+i*w/(range-1),score=values.get(day);if(score===undefined){previous=false;return;}const y=top+h-(score-1)*h/4;ctx.beginPath();if(previous){ctx.moveTo(previous.x,previous.y);ctx.lineTo(x,y);ctx.stroke();}ctx.fillStyle='#e5d096';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fffaf0';ctx.lineWidth=1;ctx.stroke();ctx.strokeStyle='#ceb77c';ctx.lineWidth=1.7;previous={x,y};summary.push(`${day} ${score}`);});
@@ -89,7 +89,7 @@ async function openEditor(id=null){
   if(!requireUser())return;
   try{
     const data=id?await api('/entries/'+id):null;
-    state.editing=id;state.dirty=false;editorStatus('');$('#entry-form').reset();$('#entry-date').value=data?data.entry.entry_date:today();$('#entry-title').value=data?data.entry.title:'';$('#entry-content').value=data?data.entry.content:'';$('#entry-tags').value=data?data.entry.tags.join('，'):'';chooseMood(data?data.entry.mood:'平静');$('#delete-entry').hidden=!id;$('#save-state').textContent=id?'已保存':'';$('#entry-result').innerHTML=data&&data.analysis?reviewHTML(data.analysis,data.analysis_id):'';$('#word-count').textContent=$('#entry-content').value.length+' 字';$('#editor-dialog').showModal();loadActivityImages($('#entry-result'));
+    state.editing=id;state.dirty=false;editorStatus('');$('#entry-form').reset();$('#entry-date').value=data?data.entry.entry_date:today();$('#entry-title').value=data?data.entry.title:'';$('#entry-content').value=data?data.entry.content:'';$('#entry-tags').value=data?data.entry.tags.join('，'):'';chooseMood(data?data.entry.mood:'平静');$('#delete-entry').hidden=!id;$('#save-state').textContent=id?'已保存':'';$('#entry-result').innerHTML=data&&data.analysis?reviewHTML(data.analysis,data.analysis_id):'';$('#word-count').textContent=$('#entry-content').value.length+' 字';$('#editor-dialog').showModal();activateReview($('#entry-result'));
   }catch(error){toast(error.message);}
 }
 async function closeEditor(){if(state.busy){toast('正在保存或复盘，请稍候');return;}if(state.dirty&&!await confirmAction('离开这一页？','尚未保存的内容会丢失。','放弃修改'))return;$('#editor-dialog').close();}
@@ -171,12 +171,13 @@ async function loadActivityImages(target,retry=false){
     }
   }catch(error){if(current())visuals.forEach(el=>{setActivityImageLoading(el,false);const status=el.querySelector('.image-status');status.textContent='配图暂未完成，正文与时间线已保留。';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);});}
 }
-function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p></section>`;}
+function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p>${ReviewChat.html(analysisId)}</section>`;}
+function activateReview(target){loadActivityImages(target);ReviewChat.mount(target,{api,user:()=>state.user});}
 async function analyze(body,target,button){
   if(!requireUser())return;
   const consent=await confirmAction('开始温柔复盘','将所选日记发送至 DeepSeek 生成生活参考；活动类型将用于生成配图，不向图片服务发送日记正文。图片会在文字完成后继续生成。','开始复盘');if(!consent)return;
   const old=button.innerHTML,uid=state.user.id;button.disabled=true;button.textContent='正在复盘…';if(body.entry_id)editorStatus('日记已保存，正在复盘…');
-  try{const result=await api('/analyze',{method:'POST',body:{...body,consent:true}});if(state.user?.id!==uid)return;if(body.entry_id&&state.dirty){toast('内容有新修改，请保存后重新复盘');return;}RelaxationPlayer.stop();target.innerHTML=reviewHTML(result.analysis,result.analysis_id);loadActivityImages(target);if(body.entry_id)editorStatus('日记已保存，复盘已完成。');target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(error){if(body.entry_id)editorStatus('日记已保存；复盘未完成：'+error.message+'。可点击“保存并复盘”重试。',true);else toast(error.message);}finally{button.innerHTML=old;button.disabled=false;}
+  try{const result=await api('/analyze',{method:'POST',body:{...body,consent:true}});if(state.user?.id!==uid)return;if(body.entry_id&&state.dirty){toast('内容有新修改，请保存后重新复盘');return;}RelaxationPlayer.stop();target.innerHTML=reviewHTML(result.analysis,result.analysis_id);activateReview(target);if(body.entry_id)editorStatus('日记已保存，复盘已完成。');target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(error){if(body.entry_id)editorStatus('日记已保存；复盘未完成：'+error.message+'。可点击“保存并复盘”重试。',true);else toast(error.message);}finally{button.innerHTML=old;button.disabled=false;}
 }
 async function init(){
   // 图标仅来自本地图标库；页面内容始终进行 HTML 转义。
@@ -208,3 +209,4 @@ async function init(){
   try{const result=await api('/session');state.user=result.user;updateProfile();await refresh();}catch(error){updateProfile();toast(error.message);emptyEntries();renderCalendar();drawCharts();}
 }
 init();
+if(document.fonts)document.fonts.ready.then(drawCharts);
