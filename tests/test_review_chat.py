@@ -37,8 +37,12 @@ def test_followup_context_idempotency_and_restart_persistence(tmp_path, monkeypa
     assert [m['role'] for m in first.json['messages']] == ['user', 'assistant']
     assert send(client, headers).json == first.json
     assert provider.call_count == 1
-    assert send(client, headers, message='谢谢你，我想聊一下明天的安排。', rid='test-turn-0002').status_code == 200
+    monkeypatch.setenv('DASHSCOPE_API_KEY', 'mock-qwen')
+    assert client.post('/api/analyses/1/chat', headers=headers, json={
+        'message': '谢谢你，我想聊一下明天的安排。', 'request_id': 'test-turn-0002', 'provider': 'qwen',
+    }).status_code == 200
     payload = provider.call_args.kwargs['json']; serialized = json.dumps(payload, ensure_ascii=False)
+    assert payload['model'] == 'qwen3.8-flash' and payload['enable_thinking'] is False
     assert '这次复盘' in serialized and '另一次复盘' not in serialized
     assert 'private-diary-original' not in serialized
     assert [m['role'] for m in payload['messages']][-3:] == ['user', 'assistant', 'user']

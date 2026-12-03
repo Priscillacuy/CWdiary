@@ -54,6 +54,8 @@ def test_audio_truncation_and_matching_recommendation_narration():
     assert [s['duration_seconds'] for s in steps]==[300,120]
     assert 'Displayed recommendation' in steps[0]['text'] and 'Only the displayed instructions.' in steps[0]['text']
     assert '2分钟' in steps[1]['text']
+    assert '静默练习' in steps[0]['text'] and '可以暂停或跳过' in steps[0]['text']
+    assert '可以暂停或跳过' not in steps[1]['text']
     assert '好梦' in closing('zh','sleep') and '过得开心' in closing('zh','day')
     assert 'sweet dreams' in closing('en','sleep')
     assert 'Chinese' not in guidance({'activity_id':'cloud_watch','category':'walk','duration_seconds':60},'en')

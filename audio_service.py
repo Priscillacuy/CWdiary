@@ -51,7 +51,7 @@ def provider_status(response):
     return 'unknown'
 
 
-def guidance(step, language):
+def guidance(step, language, *, opening=False):
     """Narrate the displayed recommendation; never accept a diary or review summary."""
     item = BY_ID.get(step.get('activity_id')) or BY_ID[DEFAULT_IDS[step['category']]]
     title = step.get('title') or item['name_en' if language == 'en' else 'name']
@@ -60,12 +60,20 @@ def guidance(step, language):
     duration = str(int(minutes)) if minutes.is_integer() else f'{minutes:g}'
     if language == 'en':
         unit = 'minute' if minutes == 1 else 'minutes'
-        return f"Okay, next up: {title}. Let's take about {duration} {unit}. {description} Take your time. You can pause or skip this if you'd like."
+        intro = "Let's begin our quiet practice." if opening else 'Next up:'
+        reminder = " Take your time. You can pause or skip any step." if opening else ''
+        return f"{intro} {title}. Let's take about {duration} {unit}. {description}{reminder}"
     if language == 'zh-HK':
-        return localized_text(f'好，跟住我哋{title}，大概{duration}分鐘。{description}唔使急，跟住自己嘅節奏就得。想停一停或者跳過都得。', language)
+        intro = '我哋開始靜默練習，先' if opening else '跟住我哋'
+        reminder = '跟住自己嘅節奏就得，任何一步都可以停一停或者跳過。' if opening else ''
+        return localized_text(f'{intro}{title}，大概{duration}分鐘。{description}{reminder}', language)
     if language == 'zh-TW':
-        return localized_text(f'好，接下來我們{title}，大概{duration}分鐘。{description}不用趕，照自己的步調來就好。想暫停或跳過都可以。', language)
-    return localized_text(f'好，接下来我们{title}，大概{duration}分钟。{description}不用赶，照自己的节奏来。想暂停或跳过都可以。', language)
+        intro = '我們開始靜默練習，先' if opening else '接下來我們'
+        reminder = '照自己的步調來就好，任何一步都可以暫停或跳過。' if opening else ''
+        return localized_text(f'{intro}{title}，大概{duration}分鐘。{description}{reminder}', language)
+    intro = '我们开始静默练习，先' if opening else '接下来我们'
+    reminder = '照自己的节奏来，任何一步都可以暂停或跳过。' if opening else ''
+    return localized_text(f'{intro}{title}，大概{duration}分钟。{description}{reminder}', language)
 
 
 def closing(language, mode):
@@ -85,7 +93,7 @@ def session_steps(plan, minutes, language):
             break
         item = {key: step[key] for key in ('category', 'activity_id', 'title', 'description')}
         item['duration_seconds'] = seconds
-        item['text'] = guidance(item, language)
+        item['text'] = guidance(item, language, opening=not result)
         result.append(item)
         remaining -= seconds
     return result
@@ -217,8 +225,8 @@ class AudioService:
         self._cached(path, produce)
         texts = json.loads(path.read_text())
         result = [{**step, **text} for step, text in zip(steps, texts)]
-        for item in result:
-            item['text'] = guidance(item, language)
+        for index, item in enumerate(result):
+            item['text'] = guidance(item, language, opening=index == 0)
         return result
 
     def _translate_steps(self, steps, source_language, language):
@@ -246,7 +254,7 @@ class AudioService:
         result = []
         for step, text in zip(steps, texts):
             item = {**step, **{key: localized_text(text[key], language) for key in ('title', 'description')}}
-            item['text'] = guidance(item, language)
+            item['text'] = guidance(item, language, opening=not result)
             result.append(item)
         return result
 

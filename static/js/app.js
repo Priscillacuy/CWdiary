@@ -25,8 +25,42 @@ function updateProfile(populate=true){GameRoom.setUser(state.user?.id);if(!state
 function requireUser(){if(state.user)return true;openAuth();return false;}
 function openAuth(){state.register=false;updateAuth();if(!$('#auth-dialog').open)$('#auth-dialog').showModal();}
 function updateAuth(){$('#auth-title').textContent=state.register?'拥有自己的小角落':'回到你的小角落';$('#auth-confirm-wrap').hidden=!state.register;$('#auth-confirm-wrap input').required=state.register;$('#auth-submit').textContent=state.register?'注册':'登录';$('#auth-switch').textContent=state.register?'已有账号？登录':'还没有账号？注册';$('#auth-error').textContent='';$('#auth-form [name=password]').autocomplete=state.register?'new-password':'current-password';}
-function confirmAction(title,message,button='继续'){
-  return new Promise(resolve=>{const dialog=$('#confirm-dialog');$('#confirm-title').textContent=title;$('#confirm-message').textContent=message;$('#confirm-ok').textContent=button;let answer=false;$('#confirm-ok').onclick=()=>{answer=true;dialog.close();};$('#confirm-cancel').onclick=()=>dialog.close();dialog.onclose=()=>resolve(answer);dialog.showModal();});
+const reviewModelNames={deepseek:'DeepSeek',qwen:'Qwen'};
+let reviewProviders=['deepseek'], preferredReviewModel='deepseek';
+function modelPicker(selection, providers){
+  return Object.entries(reviewModelNames).map(([key,label])=>
+    `<button type="button" data-model="${key}" aria-pressed="${key===selection}"${providers.includes(key)?'':' disabled'}>${label}</button>`
+  ).join('');
+}
+function confirmAction(title,message,button='继续',chooseModel=false){
+  return new Promise(resolve=>{
+    const dialog=$('#confirm-dialog'), picker=$('#confirm-models'), description=$('#confirm-message');
+    let answer=false, provider=reviewProviders.includes(preferredReviewModel)?preferredReviewModel:reviewProviders[0];
+    function render(){
+      picker.innerHTML=chooseModel?modelPicker(provider,reviewProviders):'';
+      description.textContent=chooseModel?AppI18N.t(message).replace('{model}',reviewModelNames[provider]||'AI'):message;
+    }
+    picker.hidden=!chooseModel;
+    picker.onclick=event=>{
+      const option=event.target.closest('button[data-model]');
+      if(!option||option.disabled)return;
+      provider=option.dataset.model;
+      render();
+      picker.querySelector(`[data-model="${provider}"]`).focus();
+    };
+    $('#confirm-title').textContent=title;
+    $('#confirm-ok').textContent=button;
+    $('#confirm-ok').disabled=chooseModel&&!provider;
+    $('#confirm-ok').onclick=()=>{
+      answer=chooseModel?provider:true;
+      if(chooseModel)preferredReviewModel=provider;
+      dialog.close();
+    };
+    $('#confirm-cancel').onclick=()=>dialog.close();
+    dialog.onclose=()=>resolve(answer);
+    render();
+    dialog.showModal();
+  });
 }
 function emptyEntries(){const logged=Boolean(state.user);$('#entries').innerHTML=`<div class="empty">${icon('book-open')}<h3>${logged?(hasFilters()?'还没有找到这一页':'今天，从第一篇开始'):'留一个角落，给自己'}</h3><button class="${logged?'text-button':'primary'}" id="empty-action">${logged?(hasFilters()?'查看全部日记':'写下今天'):'登录 / 注册'}</button></div>`;$('#empty-action').onclick=()=>!logged?openAuth():hasFilters()?resetFilters():openEditor();}
 function hasFilters(){return state.date||$('#search').value||$('#period').value||$('#mood-filter').value||$('#tag-filter').value;}
@@ -110,7 +144,7 @@ function clockLabel(minutes){const days=Math.floor(minutes/1440);return `${days?
 function activityPlanHTML(plan){
   if(!Array.isArray(plan)||!plan.length)return '<div class="plan-legacy"><h4>给自己一段放松时间</h4><p>这份旧复盘还没有活动时间线，重新复盘即可生成。</p><button type="button" class="secondary regenerate-plan">生成活动时间线</button></div>';
   const now=new Date(),start=now.getHours()*60+now.getMinutes(),total=plan.reduce((sum,step)=>sum+step.duration_minutes,0);let elapsed=0;
-  return `<section class="activity-plan" aria-label="建议活动时间线"><div class="plan-heading"><div><span class="plan-eyebrow">留一点时间给自己</span><h3>接下来，慢慢来</h3></div><div class="plan-heading-tools"><span class="plan-total">${plan.length} 件小事 · ${total} 分钟</span>${RelaxationPlayer.speaker()}</div></div>${RelaxationPlayer.controls(total)}<p class="plan-caption">根据这次复盘生成的建议安排，可按精力调整或跳过。配图为活动示意。</p><label class="plan-start">从几点开始 <input type="time" aria-label="活动起始时间" value="${clockLabel(start)}" required><span>修改后，后续安排自动顺延</span></label><ol class="plan-timeline">${plan.map((step,i)=>{const offset=elapsed;elapsed+=step.duration_minutes;const category=Object.hasOwn(activityNames,step.category)?step.category:'rest',asset=step.activity_id||category;return `<li class="plan-step" data-offset="${offset}" data-duration="${step.duration_minutes}"><div class="plan-clock"><time class="step-start">${clockLabel(start+offset)}</time><span class="step-end">至 ${clockLabel(start+elapsed)}</span></div><article class="activity-card"><div class="activity-visual" data-category="${esc(asset)}" data-fallback="${category}" data-label="${esc(step.title)}"><img src="/static/images/activities/${category}.svg" alt="${esc(activityNames[category])}示意图" loading="lazy"><span class="image-status" role="status">活动示意图</span></div><div class="activity-copy"><span class="activity-duration">第 ${i+1} 步 · ${step.duration_minutes} 分钟</span><h4 data-user-content>${esc(step.title)}</h4><p data-user-content>${esc(step.description)}</p>${i<plan.length-1?'<span class="activity-next">结束后，进入下一件小事 ↓</span>':'<span class="activity-next">到这里就好，留意此刻的感受。</span>'}</div></article></li>`;}).join('')}</ol><p class="plan-finish">预计 <strong>${clockLabel(start+total)}</strong> 结束 · 不必全部完成，舒服最重要。</p></section>`;
+  return `<section class="activity-plan" aria-label="静默练习"><div class="plan-heading"><h3>静默练习</h3><div class="plan-heading-tools"><span class="plan-total">${plan.length} 件小事 · ${total} 分钟</span>${RelaxationPlayer.speaker()}</div></div>${RelaxationPlayer.controls(total)}<p class="plan-caption">根据这次复盘生成的建议安排，可按精力调整或跳过。配图为活动示意。</p><label class="plan-start">从几点开始 <input type="time" aria-label="活动起始时间" value="${clockLabel(start)}" required><span>修改后，后续安排自动顺延</span></label><ol class="plan-timeline">${plan.map((step,i)=>{const offset=elapsed;elapsed+=step.duration_minutes;const category=Object.hasOwn(activityNames,step.category)?step.category:'rest',asset=step.activity_id||category;return `<li class="plan-step" data-offset="${offset}" data-duration="${step.duration_minutes}"><div class="plan-clock"><time class="step-start">${clockLabel(start+offset)}</time><span class="step-end">至 ${clockLabel(start+elapsed)}</span></div><article class="activity-card"><div class="activity-visual" data-category="${esc(asset)}" data-fallback="${category}" data-label="${esc(step.title)}"><img src="/static/images/activities/${category}.svg" alt="${esc(activityNames[category])}示意图" loading="lazy"><span class="image-status" role="status">活动示意图</span></div><div class="activity-copy"><span class="activity-duration">第 ${i+1} 步 · ${step.duration_minutes} 分钟</span><h4 data-user-content>${esc(step.title)}</h4><p data-user-content>${esc(step.description)}</p>${i<plan.length-1?'<span class="activity-next">结束后，进入下一件小事 ↓</span>':'<span class="activity-next">到这里就好，留意此刻的感受。</span>'}</div></article></li>`;}).join('')}</ol><p class="plan-finish">预计 <strong>${clockLabel(start+total)}</strong> 结束 · 不必全部完成，舒服最重要。</p></section>`;
 }
 function updatePlanTime(input){
   if(!input.value)return;
@@ -171,13 +205,14 @@ async function loadActivityImages(target,retry=false){
     }
   }catch(error){if(current())visuals.forEach(el=>{setActivityImageLoading(el,false);const status=el.querySelector('.image-status');status.textContent='配图暂未完成，正文与时间线已保留。';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);});}
 }
-function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p>${ReviewChat.html(analysisId)}</section>`;}
+function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p>${ReviewChat.html(analysisId,result.provider)}</section>`;}
 function activateReview(target){loadActivityImages(target);ReviewChat.mount(target,{api,user:()=>state.user});}
 async function analyze(body,target,button){
   if(!requireUser())return;
-  const consent=await confirmAction('开始温柔复盘','将所选日记发送至 DeepSeek 生成生活参考；活动类型将用于生成配图，不向图片服务发送日记正文。图片会在文字完成后继续生成。','开始复盘');if(!consent)return;
+  const provider=await confirmAction('开始温柔复盘','将所选日记发送至 {model} 生成复盘。活动配图会在复盘完成后继续生成。','开始复盘',true);
+  if(!provider)return;
   const old=button.innerHTML,uid=state.user.id;button.disabled=true;button.textContent='正在复盘…';if(body.entry_id)editorStatus('日记已保存，正在复盘…');
-  try{const result=await api('/analyze',{method:'POST',body:{...body,consent:true}});if(state.user?.id!==uid)return;if(body.entry_id&&state.dirty){toast('内容有新修改，请保存后重新复盘');return;}RelaxationPlayer.stop();target.innerHTML=reviewHTML(result.analysis,result.analysis_id);activateReview(target);if(body.entry_id)editorStatus('日记已保存，复盘已完成。');target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(error){if(body.entry_id)editorStatus('日记已保存；复盘未完成：'+error.message+'。可点击“保存并复盘”重试。',true);else toast(error.message);}finally{button.innerHTML=old;button.disabled=false;}
+  try{const result=await api('/analyze',{method:'POST',body:{...body,provider,consent:true}});if(state.user?.id!==uid)return;if(body.entry_id&&state.dirty){toast('内容有新修改，请保存后重新复盘');return;}RelaxationPlayer.stop();target.innerHTML=reviewHTML(result.analysis,result.analysis_id);activateReview(target);if(body.entry_id)editorStatus('日记已保存，复盘已完成。');target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(error){if(body.entry_id)editorStatus('日记已保存；复盘未完成：'+error.message+'。可点击“保存并复盘”重试。',true);else toast(error.message);}finally{button.innerHTML=old;button.disabled=false;}
 }
 async function init(){
   // 图标仅来自本地图标库；页面内容始终进行 HTML 转义。
@@ -206,7 +241,7 @@ async function init(){
   document.addEventListener('click',e=>{if(e.target.closest('.regenerate-plan')){if(e.target.closest('#entry-result'))$('#analyze-entry').click();else $('#period-review-form').requestSubmit();}});
   $('#period-review-form').onsubmit=async e=>{e.preventDefault();if($('#review-start').value>$('#review-end').value){toast('开始日期不能晚于结束日期');return;}await analyze({start:$('#review-start').value,end:$('#review-end').value},$('#period-result'),e.target.querySelector('button'));};
   window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});
-  try{const result=await api('/session');state.user=result.user;updateProfile();await refresh();}catch(error){updateProfile();toast(error.message);emptyEntries();renderCalendar();drawCharts();}
+  try{const result=await api('/session');state.user=result.user;reviewProviders=result.providers||['deepseek'];updateProfile();await refresh();}catch(error){updateProfile();toast(error.message);emptyEntries();renderCalendar();drawCharts();}
 }
 init();
 if(document.fonts)document.fonts.ready.then(drawCharts);

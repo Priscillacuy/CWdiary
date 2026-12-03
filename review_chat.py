@@ -1,6 +1,5 @@
 """Private, persistent follow-up conversations scoped to a saved review."""
 import json
-import os
 import re
 import sqlite3
 import time
@@ -8,6 +7,7 @@ import time
 import requests
 from flask import abort, jsonify, request, session
 from language_support import localized_text
+from model_providers import available_providers, complete, requested_provider
 
 
 def reply_language(text, fallback):
@@ -68,8 +68,10 @@ def register_review_chat(app, db, login_required, user, profile_key):
     @app.get('/api/analyses/<int:analysis_id>/chat')
     @login_required
     def review_chat_history(analysis_id):
-        owned_review(analysis_id)
-        return jsonify(messages=messages(analysis_id), configured=bool(os.getenv('DEEPSEEK_API_KEY')))
+        review = owned_review(analysis_id)
+        providers = available_providers()
+        return jsonify(messages=messages(analysis_id), configured=bool(providers), providers=providers,
+                       provider=json.loads(review['result']).get('provider', 'deepseek'))
 
     @app.post('/api/analyses/<int:analysis_id>/chat')
     @login_required
@@ -90,9 +92,9 @@ def register_review_chat(app, db, login_required, user, profile_key):
             abort(409, description='请重新发送这条消息')
         if old and old['status'] == 'done':
             return jsonify(messages=messages(analysis_id))
-        key = os.getenv('DEEPSEEK_API_KEY')
-        if not key:
-            abort(503, description='尚未配置 AI 服务')
+        provider = requested_provider(body, json.loads(review['result']).get('provider', 'deepseek'))
+        if provider not in available_providers():
+            abort(503, description='所选 AI 模型暂不可用')
         now = time.time()
         # A persisted pending slot prevents concurrent tabs mixing turn order.
         db().execute("UPDATE review_chat_turns SET status='failed' WHERE analysis_id=? AND status='pending' AND expires_at<?", (analysis_id, now))
@@ -131,13 +133,9 @@ def register_review_chat(app, db, login_required, user, profile_key):
                       '用户明确要求切换语言时照做。本条消息的回复要求：' + written)
             context = json.loads(review['result'])
             context = {k: context[k] for k in ('emotions', 'summary', 'food', 'movement', 'activity_plan') if k in context}
-            response = requests.post(os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com').rstrip('/') + '/chat/completions',
-                                     headers={'Authorization': f'Bearer {key}'}, timeout=(10, 90),
-                                     json={'model': os.getenv('DEEPSEEK_MODEL', 'deepseek-flash'),
-                                           'messages': [{'role': 'system', 'content': system},
-                                                        {'role': 'user', 'content': '本次已保存复盘参考：\n' + json.dumps(context, ensure_ascii=False)[:12000]}]
-                                                       + history + [{'role': 'user', 'content': prompt}],
-                                           'thinking': {'type': 'disabled'}, 'max_tokens': 1200})
+            context_message = '本次已保存复盘参考：\n' + json.dumps(context, ensure_ascii=False)[:12000]
+            chat = [{'role': 'system', 'content': system}, {'role': 'user', 'content': context_message}]
+            response = complete(provider, chat + history + [{'role': 'user', 'content': prompt}], 1200)
             if response.status_code != 200:
                 abort(502, description={429: 'AI 服务繁忙，请稍后再试', 402: 'AI 账户余额不足，请充值后重试'}.get(response.status_code, 'AI 服务暂时不可用，请稍后再试'))
             reply = response.json()['choices'][0]['message']['content']

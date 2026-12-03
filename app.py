@@ -17,6 +17,7 @@ from account_features import migrate_accounts, register_account_routes, ANIMALS,
 from activity_catalog import CATALOG, BY_ID, DEFAULT_IDS, PROMPT_CHOICES
 from audio_service import register_audio_routes
 from review_chat import register_review_chat
+from model_providers import available_providers, complete, model_name, requested_provider
 from language_support import LANGUAGES, review_instruction, localized_text, localize_review
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -208,7 +209,7 @@ def create_app(test_config=None):
 
     @app.get('/api/session')
     def get_session():
-        return jsonify(user=user(), csrf=session['csrf'], moods=MOODS)
+        return jsonify(user=user(), csrf=session['csrf'], moods=MOODS, providers=available_providers())
 
     @app.post('/api/register')
     def register():
@@ -420,7 +421,8 @@ def create_app(test_config=None):
     def analyze():
         body = data()
         if body.get('consent') is not True:
-            abort(400, description='请确认将所选日记发送至 DeepSeek')
+            abort(400, description='请确认将所选日记发送至所选模型')
+        provider = requested_provider(body)
         account_profile = user()
         review_profile_key = profile_key()
         entry_id = body.get('entry_id')
@@ -440,20 +442,20 @@ def create_app(test_config=None):
         source = json.dumps([{'date': r['entry_date'], 'title': r['title'], 'content': r['content'], 'mood': r['mood']} for r in rows], ensure_ascii=False)
         if len(source) > 30000:
             abort(400, description='内容较长，请减少本次复盘的日记')
-        fingerprint = hashlib.sha256(('profile-review-v3:'+review_profile_key+source).encode()).hexdigest()
+        cache_scope = 'profile-review-v3:' if provider == 'deepseek' else f'profile-review-v3:{provider}:{model_name(provider)}:'
+        fingerprint = hashlib.sha256((cache_scope+review_profile_key+source).encode()).hexdigest()
         cached = db().execute('SELECT result,id FROM analyses WHERE user_id=? AND fingerprint=? ORDER BY id DESC LIMIT 1', (session['uid'], fingerprint)).fetchone()
         if cached:
             return jsonify(analysis=json.loads(cached[0]), analysis_id=cached['id'])
-        key = os.getenv('DEEPSEEK_API_KEY')
-        if not key:
-            abort(503, description='尚未配置 AI 服务')
-        # 避免长时间占用数据库事务；网络请求仅发送本次选择的日记。
         try:
-            response = requests.post(os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com').rstrip('/') + '/chat/completions',
-                                     headers={'Authorization': f'Bearer {key}'}, timeout=(10, 90),
-                                     json={'model': os.getenv('DEEPSEEK_MODEL', 'deepseek-flash'),
-                                           'messages': [{'role': 'system', 'content': AI_PROMPT + '\n用户主动填写的性别：'+(account_profile['gender'] or '未设置，不推断')+'。根据明确偏好与精力建议，不以性别刻板印象限制活动。'+ review_instruction(account_profile['language'])}, {'role': 'user', 'content': source}],
-                                           'response_format': {'type': 'json_object'}, 'thinking': {'type': 'disabled'}, 'max_tokens': 2600})
+            messages = [
+                {'role': 'system', 'content': AI_PROMPT + '\n用户主动填写的性别：'
+                 + (account_profile['gender'] or '未设置，不推断')
+                 + '。根据明确偏好与精力建议，不以性别刻板印象限制活动。'
+                 + review_instruction(account_profile['language'])},
+                {'role': 'user', 'content': source},
+            ]
+            response = complete(provider, messages, 2600, json_output=True)
             if response.status_code != 200:
                 message = {401: 'AI 服务密钥无效，请检查配置', 402: 'AI 账户余额不足，请充值后重试', 429: 'AI 服务繁忙，请稍后再试'}.get(response.status_code, 'AI 服务暂时不可用，请稍后再试')
                 abort(502, description=message)
@@ -494,6 +496,7 @@ def create_app(test_config=None):
         if any(r is None for r in current) or any(any(old[f] != new[f] for f in ('title', 'content', 'mood', 'entry_date')) for old, new in zip(rows, current)):
             abort(409, description='日记已修改，请重新复盘')
         result = localize_review(result, account_profile['language'])
+        result['provider'] = provider
         result['disclaimer'] = 'For everyday wellbeing only; not a substitute for medical, psychological or nutritional advice.' if account_profile['language']=='en' else localized_text(DISCLAIMER, account_profile['language'])
         saved = db().execute('INSERT INTO analyses(user_id,entry_id,fingerprint,result,profile_key) VALUES(?,?,?,?,?)', (session['uid'], entry_id, fingerprint, json.dumps(result, ensure_ascii=False),review_profile_key))
         db().commit()

@@ -84,6 +84,16 @@ def test_ai_consent_cache_and_errors(app, monkeypatch):
     assert c.get(f'/api/entries/{eid}').json['analysis']['summary'] == result['summary']
     assert c.post('/api/analyze',headers=h,json=payload).status_code == 200
     assert post.call_count == 1
+    monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-qwen')
+    assert c.post('/api/analyze',headers=h,json={**payload,'provider':[]}).status_code == 400
+    qwen = c.post('/api/analyze',headers=h,json={**payload,'provider':'qwen'})
+    assert qwen.status_code == 200 and qwen.json['analysis']['provider'] == 'qwen'
+    assert qwen.json['analysis_id'] != r.json['analysis_id']
+    assert post.call_args.args[0].startswith('https://dashscope.aliyuncs.com/')
+    assert post.call_args.kwargs['json']['enable_thinking'] is False
+    assert c.post('/api/analyze',headers=h,json={**payload,'provider':'qwen'}).json == qwen.json
+    assert c.post('/api/analyze',headers=h,json=payload).json == r.json
+    assert post.call_count == 2
     c.put(f'/api/entries/{eid}',headers=h,json=dict(title='更新',content='今天休息。',mood='平静',tags=[],entry_date='2026-11-11'))
     assert c.get(f'/api/entries/{eid}').json['analysis'] is None
     post.return_value=Mock(status_code=402)
