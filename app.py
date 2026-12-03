@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
-from flask import Flask, abort, g, jsonify, render_template, request, session, send_file
+from flask import Flask, abort, g, jsonify, render_template, request, session, send_file, url_for
 from image_service import ImageService, ACTIVITIES
 from account_features import migrate_accounts, register_account_routes, ANIMALS, CURRENCIES, username_key
 from activity_catalog import CATALOG, BY_ID, DEFAULT_IDS, PROMPT_CHOICES
@@ -51,6 +51,13 @@ def create_app(test_config=None):
                       SESSION_COOKIE_SAMESITE='Strict', PERMANENT_SESSION_LIFETIME=timedelta(days=7))
     if test_config:
         app.config.update(test_config)
+
+    @app.template_global()
+    def asset_url(filename):
+        # Content versions survive deployment timestamps and browser/CDN caches.
+        content = (Path(app.static_folder) / filename).read_bytes()
+        return url_for('static', filename=filename, v=hashlib.sha256(content).hexdigest()[:16])
+
     cloud_ready = bool(app.config['TURSO_DATABASE_URL'] and app.config['TURSO_AUTH_TOKEN'])
     app.config['DATABASE_READY'] = not cloud or cloud_ready
     image_services = {gender: ImageService(Path(app.config['DATABASE']).parent / 'activity-images', gender=gender) for gender in ('neutral','male','female')}
@@ -161,7 +168,7 @@ def create_app(test_config=None):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-        if request.path.startswith('/api/'):
+        if request.path.startswith('/api/') or response.mimetype == 'text/html':
             response.headers['Cache-Control'] = 'no-store'
         return response
 

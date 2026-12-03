@@ -117,12 +117,24 @@ function updatePlanTime(input){
   const [hours,minutes]=input.value.split(':').map(Number),start=hours*60+minutes,plan=input.closest('.activity-plan');let end=start;
   plan.querySelectorAll('.plan-step:not([hidden])').forEach(step=>{const from=start+Number(step.dataset.offset);end=from+Number(step.dataset.duration);step.querySelector('.step-start').textContent=clockLabel(from);step.querySelector('.step-end').textContent='至 '+clockLabel(end);});plan.querySelector('.plan-finish strong').textContent=clockLabel(end);
 }
+const loadingAnimals=['cat','fox','panda','dog','bear','rabbit'];
+let loadingAnimalQueue=[],previousLoadingAnimal='';
+function nextLoadingAnimal(){
+  if(!loadingAnimalQueue.length){
+    loadingAnimalQueue=[...loadingAnimals];
+    for(let i=loadingAnimalQueue.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[loadingAnimalQueue[i],loadingAnimalQueue[j]]=[loadingAnimalQueue[j],loadingAnimalQueue[i]];}
+    // Avoid the same animal twice where two shuffled rounds meet.
+    if(loadingAnimalQueue[0]===previousLoadingAnimal)[loadingAnimalQueue[0],loadingAnimalQueue[1]]=[loadingAnimalQueue[1],loadingAnimalQueue[0]];
+  }
+  previousLoadingAnimal=loadingAnimalQueue.shift();return previousLoadingAnimal;
+}
 function setActivityImageLoading(visual,pending){
   visual.classList.toggle('is-loading',pending);
+  visual.setAttribute('aria-busy',String(pending));
   let loader=visual.querySelector('.activity-loader');
   if(pending&&!loader){
     loader=document.createElement('div');loader.className='activity-loader';loader.setAttribute('aria-hidden','true');
-    const animal=document.createElement('img');animal.alt='';animal.src=matchMedia('(prefers-reduced-motion: reduce)').matches?'/static/images/loading/cat-run-poster.webp':'/static/images/loading/cat-run.webp';loader.append(animal);visual.append(loader);
+    const name=nextLoadingAnimal(),animal=document.createElement('img');loader.dataset.animal=name;animal.alt='';animal.src='/static/images/loading/'+name+'-run'+(matchMedia('(prefers-reduced-motion: reduce)').matches?'-poster':'')+'.webp';loader.append(animal);visual.append(loader);
   }else if(!pending&&loader)loader.remove();
 }
 async function loadActivityImages(target,retry=false){
