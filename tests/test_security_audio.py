@@ -108,3 +108,33 @@ def test_audio_profile_changes_require_new_review(app):
     c=app.test_client();h=auth(c);aid,_=stored_analysis(app,c,h)
     c.patch('/api/profile',headers=h,json={'language':'en'})
     assert c.post('/api/relaxation/prepare',headers=h,json={'analysis_id':aid,'minutes':5,'voice':'female','mode':'day','consent':True}).status_code==404
+
+
+def test_audio_retries_concurrency_then_uses_backup_and_reuses_clips(tmp_path, monkeypatch):
+    service = AudioService(tmp_path/'audio')
+    service.key, service.backup_key = 'primary-fixture', 'backup-fixture'
+    limit = Mock(status_code=429, headers={'Retry-After': '1'},
+                 json=lambda: {'detail': {'status': 'too_many_concurrent_requests'}})
+    success = Mock(status_code=200, content=b'ID3'+b'x'*500)
+    post = Mock(side_effect=[limit, limit, success])
+    monkeypatch.setattr('audio_service.requests.post', post)
+    sleep = Mock()
+    monkeypatch.setattr('audio_service.time.sleep', sleep)
+    text = 'Take your time.'
+    version = service.speech(text, 'female', 'en')
+    assert service.speech(text, 'female', 'en') == version
+    assert [call.kwargs['headers']['xi-api-key'] for call in post.call_args_list] == [
+        'primary-fixture', 'primary-fixture', 'backup-fixture']
+    sleep.assert_called_once_with(1)
+
+
+def test_music_cache_miss_uses_available_backing_track_without_provider(tmp_path, monkeypatch):
+    service = AudioService(tmp_path/'audio')
+    post = Mock()
+    monkeypatch.setattr('audio_service.requests.post', post)
+    (service.directory/'music/daylight.m4a').write_bytes(b'cached track')
+    config = {'music': 'moonlight'}
+    service.select_music(config)
+    assert config['music'] == 'daylight'
+    assert service.music(config['music']).read_bytes() == b'cached track'
+    post.assert_not_called()

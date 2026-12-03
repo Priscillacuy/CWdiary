@@ -48,12 +48,21 @@ window.RelaxationPlayer=(()=>{
     a.plan.querySelector('.relax-transcript').textContent='';
     a.plan.querySelector('.relax-next').hidden=true;a.plan.querySelector('.relax-stop').hidden=true;status(a.plan,message);
   }
-  function volumes(a){a.music.volume=a.muted?0:(a.speaking?0.035:Number(a.plan.querySelector('.relax-level').value));a.narration.volume=a.muted?0:0.9;}
+  function volumes(a){
+    const level=Number(a.plan.querySelector('.relax-level').value);
+    a.music.volume=a.muted?0:(a.speaking?Math.min(level,0.035):level);
+    a.narration.volume=a.muted?0:0.9;
+  }
+  function narrationEnded(a){
+    a.speaking=false;
+    if(a.finished)a.music.pause();
+    volumes(a);
+  }
   function announce(a,item){
     if(active!==a)return;
     a.plan.querySelector('.relax-transcript').textContent=item.text;
     a.narration.pause();a.narration.src=item.voice_url;a.speaking=true;volumes(a);
-    a.narration.play().catch(()=>{if(active===a){a.speaking=false;volumes(a);status(a.plan,'语音播放被阻止，请暂停后继续；文字引导与计时仍可使用。');}});
+    a.narration.play().catch(error=>{if(active===a&&error.name!=='AbortError'){narrationEnded(a);status(a.plan,'语音播放被阻止，请暂停后继续；文字引导与计时仍可使用。');}});
   }
   function update(a){
     if(active!==a)return;
@@ -61,7 +70,7 @@ window.RelaxationPlayer=(()=>{
     const view=a.clock.snapshot();a.plan.querySelector('.relax-countdown').textContent=label(view.remaining);
     if(view.phase==='finished'){
       if(a.finished)return;
-      a.finished=true;clearInterval(a.interval);a.music.pause();
+      a.finished=true;clearInterval(a.interval);
       a.plan.querySelectorAll('.plan-step').forEach((el,i)=>{el.classList.remove('is-current');el.classList.toggle('is-complete',i<a.data.steps.length);});
       status(a.plan,'放松时间结束了，谢谢你照顾自己。');setButton(a.plan,'重新开始');
       a.plan.querySelector('.relax-next').hidden=true;enableSettings(a.plan,true);announce(a,a.data.closing);return;
@@ -79,8 +88,8 @@ window.RelaxationPlayer=(()=>{
     const now=new Date(),time=a.plan.querySelector('.plan-start input');time.value=`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;updatePlanTime(time);
     a.music=new Audio(a.data.music_url);a.music.loop=true;a.music.preload='auto';a.narration=new Audio();a.narration.preload='auto';a.muted=false;a.index=-1;a.finished=false;a.speaking=false;
     a.music.className='relax-music';a.narration.className='relax-narration';a.music.hidden=true;a.narration.hidden=true;a.plan.querySelector('.relax-controls').append(a.music,a.narration);
-    a.narration.onended=()=>{if(active!==a)return;a.speaking=false;volumes(a);};
-    a.narration.onerror=()=>{if(active!==a)return;a.speaking=false;volumes(a);status(a.plan,'语音暂不可用，文字引导与计时仍在继续。');};
+    a.narration.onended=()=>{if(active===a)narrationEnded(a);};
+    a.narration.onerror=()=>{if(active!==a)return;narrationEnded(a);status(a.plan,'语音暂不可用，文字引导与计时仍在继续。');};
     a.music.onerror=()=>{if(active===a)status(a.plan,'音乐暂不可用，语音引导与计时仍在继续。');};
     volumes(a);a.clock=new RelaxationClock(a.data.steps.map(step=>step.duration_seconds));a.clock.start();
     enableSettings(a.plan,false);setButton(a.plan,'暂停');a.plan.querySelector('.relax-next').hidden=false;a.plan.querySelector('.relax-next').disabled=false;a.plan.querySelector('.relax-stop').hidden=false;
@@ -124,7 +133,7 @@ window.RelaxationPlayer=(()=>{
       const data=await loadAudio(plan,serial);if(!data||active!==a)return;
       a.data=data;plan.relaxData=data;
       const view=a.clock.snapshot(),item=data.steps[view.index];a.index=-1;
-      if(view.phase==='finished'){announce(a,data.closing);setButton(plan,'重新开始');status(plan,'放松时间结束了，谢谢你照顾自己。');}
+      if(view.phase==='finished'){a.music.play().catch(()=>{});announce(a,data.closing);setButton(plan,'重新开始');status(plan,'放松时间结束了，谢谢你照顾自己。');}
       else if(a.switchRunning){a.clock.resume();a.music.play().catch(()=>{});setButton(plan,'暂停');plan.querySelector('.relax-next').disabled=false;update(a);}
       else{a.index=view.index;a.narration.src=item.voice_url;a.speaking=true;volumes(a);plan.querySelector('.relax-transcript').textContent=item.text;setButton(plan,'继续');status(plan,'已暂停，继续后将使用新语言朗读。');}
       delete a.switchRunning;

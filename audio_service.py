@@ -2,9 +2,11 @@
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -25,6 +27,28 @@ SPEECH_LANGUAGES = {'zh': 'zh', 'zh-HK': 'yue', 'zh-TW': 'zh', 'en': 'en'}
 
 class AudioError(Exception):
     pass
+
+
+class AudioDeferred(Exception):
+    """Another cloud worker is currently synthesizing a clip."""
+
+
+logger = logging.getLogger(__name__)
+QUOTA_ERRORS = {'quota_exceeded', 'insufficient_credits'}
+CONCURRENCY_ERRORS = {'too_many_concurrent_requests', 'concurrent_limit_exceeded'}
+KNOWN_PROVIDER_ERRORS = QUOTA_ERRORS | CONCURRENCY_ERRORS | {'system_busy', 'rate_limit_exceeded'}
+
+
+def provider_status(response):
+    try:
+        detail = response.json()['detail']
+        for field in ('code', 'status', 'type'):
+            value = detail.get(field)
+            if isinstance(value, str) and value in KNOWN_PROVIDER_ERRORS:
+                return value
+    except (ValueError, KeyError, AttributeError, TypeError):
+        pass
+    return 'unknown'
 
 
 def guidance(step, language):
@@ -73,23 +97,56 @@ class AudioService:
         for name in ('music', 'speech', 'sessions', 'scripts'):
             (self.directory / name).mkdir(parents=True, exist_ok=True)
         self.key = os.getenv('ELEVENLABS_API_KEY', '')
+        self.backup_key = os.getenv('ELEVENLABS_API_KEY_BACKUP', '')
         self.model = os.getenv('ELEVENLABS_MODEL', 'eleven_v4_turbo')
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='relax-audio')
         self.lock = threading.Lock()
+        self.speech_lock = threading.Lock()
         self.active = set()
         self.file_store = None
 
-    def _post_audio(self, endpoint, body, path, timeout=90):
-        if not self.key:
+    def _post_audio(self, endpoint, body, path):
+        keys = list(dict.fromkeys(key for key in (self.key, self.backup_key) if key))
+        if not keys:
             raise AudioError('配音服务尚未配置，请联系管理者')
-        try:
-            response = requests.post('https://api.elevenlabs.io/v1/' + endpoint,
-                                     headers={'xi-api-key': self.key}, params={'output_format': 'mp3_44100_128'},
-                                     json=body, timeout=(10, timeout))
-        except requests.RequestException:
-            raise AudioError('音频生成连接暂时中断，请稍后重试') from None
-        if response.status_code != 200:
-            message = {401: '音频服务凭证或权限不可用，请联系管理者', 402: '音频服务额度不足，请联系管理者', 403: '音频服务权限不足，请联系管理者', 429: '音频服务暂时繁忙，请稍后重试'}.get(response.status_code, '音频生成未完成，请稍后重试或联系管理者检查模型')
+        for index, key in enumerate(keys):
+            for attempt in range(2):
+                try:
+                    response = requests.post('https://api.elevenlabs.io/v1/' + endpoint,
+                                             headers={'xi-api-key': key}, params={'output_format': 'mp3_44100_128'},
+                                             json=body, timeout=(8, 45))
+                except requests.RequestException:
+                    # The provider may already have accepted the clip.
+                    raise AudioError('音频生成连接暂时中断，请稍后重试') from None
+                if response.status_code == 200:
+                    break
+                status = provider_status(response)
+                logger.warning('ElevenLabs speech rejected: http=%s reason=%s credential=%s',
+                               response.status_code, status, 'primary' if key == self.key else 'backup')
+                if attempt == 0 and (response.status_code in (429, 503)) and status not in QUOTA_ERRORS:
+                    try:
+                        delay = float(response.headers.get('Retry-After', '1'))
+                    except (TypeError, ValueError):
+                        delay = 1
+                    if 0 <= delay <= 5:
+                        time.sleep(max(1, delay))
+                        continue
+                break
+            if response.status_code == 200:
+                break
+            can_fallback = response.status_code in (401, 402, 403, 429, 500, 502, 503, 504) or status in QUOTA_ERRORS
+            if can_fallback and index + 1 < len(keys):
+                continue
+            if status in QUOTA_ERRORS or response.status_code == 402:
+                raise AudioError('音频服务额度不足，请联系管理者')
+            if status in CONCURRENCY_ERRORS:
+                raise AudioError('同时准备的语音较多，请稍后再试')
+            message = {
+                401: '音频服务凭证或权限不可用，请联系管理者',
+                403: '音频服务权限不足，请联系管理者',
+                429: '音频服务暂时繁忙，请稍后重试',
+                503: '音频服务暂时繁忙，请稍后重试',
+            }.get(response.status_code, '音频生成未完成，请稍后重试或联系管理者检查模型')
             raise AudioError(message)
         content = response.content
         if len(content) < 100 or not (content.startswith(b'ID3') or content[0] == 255) or len(content) > 20 * 1024 * 1024:
@@ -111,21 +168,42 @@ class AudioService:
         return path
 
     def music(self, key):
-        local = self.directory / 'music' / (key + '.m4a')
-        if self.file_store:
-            self.file_store.load(local)
-        if local.is_file():
-            return local
-        path = self.directory / 'music' / (key + '.mp3')
-        return self._cached(path, lambda: self._post_audio('music', {'prompt': MUSIC[key]['prompt'], 'music_length_ms': 90000, 'force_instrumental': True, 'model_id': 'music_v1'}, path, timeout=180))
+        for suffix in ('.m4a', '.mp3'):
+            path = self.directory / 'music' / (key + suffix)
+            if self.file_store:
+                self.file_store.load(path)
+            if path.is_file():
+                return path
+        return None
+
+    def select_music(self, value):
+        preferred = value['music']
+        for track in dict.fromkeys((preferred, *MUSIC)):
+            if self.music(track):
+                value['music'] = track
+                return
+        raise AudioError('背景音乐素材暂不可用，请联系管理者')
 
     def speech(self, text, voice, language):
         voice_id = os.getenv('ELEVENLABS_VOICE_' + voice.upper(), VOICES[voice])
         version = hashlib.sha256(json.dumps([self.model, voice_id, language, text, 'gentle-spoken-v3']).encode()).hexdigest()
         path = self.directory / 'speech' / (version + '.mp3')
-        self._cached(path, lambda: self._post_audio('text-to-speech/' + voice_id,
-            {'text': text, 'model_id': self.model, 'language_code': SPEECH_LANGUAGES[language],
-             'voice_settings': {'stability': 0.65, 'similarity_boost': 0.75, 'speed': 0.85}}, path))
+        def produce():
+            self._post_audio('text-to-speech/' + voice_id,
+                             {'text': text, 'model_id': self.model, 'language_code': SPEECH_LANGUAGES[language],
+                              'voice_settings': {'stability': 0.65, 'similarity_boost': 0.75, 'speed': 0.85}}, path)
+
+        if self.file_store:
+            self.file_store.load(path)
+            if not path.is_file():
+                # One upstream synthesis across all Vercel workers, regardless of the session.
+                with self.file_store.lease(self.directory / 'speech' / 'elevenlabs.job') as acquired:
+                    if not acquired:
+                        raise AudioDeferred
+                    self._cached(path, produce)
+        else:
+            with self.speech_lock:
+                self._cached(path, produce)
         return version
 
     def translated_steps(self, steps, source_language, language):
@@ -215,16 +293,16 @@ class AudioService:
         return sid
 
     def ready_files(self, value):
-        music = self.directory / 'music' / value['music']
+        paths = [self.directory / 'speech' / (key + '.mp3') for key in
+                 [step.get('speech', '') for step in value['steps']] + [value.get('closing_speech', '')]]
         if self.file_store:
-            for path in [music.with_suffix('.m4a'), music.with_suffix('.mp3')] + [self.directory/'speech'/(key+'.mp3') for key in [s.get('speech','') for s in value['steps']]+[value.get('closing_speech','')]]:
+            for path in paths:
                 self.file_store.load(path)
-        return (music.with_suffix('.m4a').is_file() or music.with_suffix('.mp3').is_file()) and all(
-            (self.directory / 'speech' / (key + '.mp3')).is_file() for key in
-            [step.get('speech', '') for step in value['steps']] + [value.get('closing_speech', '')])
+        return self.music(value['music']) is not None and all(path.is_file() for path in paths)
 
     def _build(self, uid, sid, value):
         try:
+            self.select_music(value)
             value['steps'] = self.translated_steps(value['steps'], value['source_language'], value['language'])
             self._complete_media(value)
             value['status'] = 'ready'
@@ -238,15 +316,9 @@ class AudioService:
                 self.active.discard(sid)
 
     def _complete_media(self, value):
-        # All work is joined inside the request/worker; no abandoned cloud jobs.
-        with ThreadPoolExecutor(max_workers=4) as workers:
-            music = workers.submit(self.music, value['music'])
-            voices = [workers.submit(self.speech, step['text'], value['voice'], value['language']) for step in value['steps']]
-            ending = workers.submit(self.speech, value['closing_text'], value['voice'], value['language'])
-            for step, future in zip(value['steps'], voices):
-                step['speech'] = future.result()
-            value['closing_speech'] = ending.result()
-            music.result()
+        for step in value['steps']:
+            step['speech'] = self.speech(step['text'], value['voice'], value['language'])
+        value['closing_speech'] = self.speech(value['closing_text'], value['voice'], value['language'])
 
     def public(self, uid, sid):
         value = self.read(uid, sid)
@@ -274,11 +346,19 @@ class AudioService:
             try:
                 phase = value.get('phase', 0)
                 if phase == 0:
+                    self.select_music(value)
                     value['steps'] = self.translated_steps(value['steps'], value['source_language'], value['language'])
                 else:
-                    self._complete_media(value)
-                    value['status'] = 'ready'
+                    step = next((step for step in value['steps'] if not step.get('speech')), None)
+                    if step is None:
+                        self.select_music(value)
+                        value['closing_speech'] = self.speech(value['closing_text'], value['voice'], value['language'])
+                        value['status'] = 'ready'
+                    else:
+                        step['speech'] = self.speech(step['text'], value['voice'], value['language'])
                 value['phase'] = phase + 1
+            except AudioDeferred:
+                return
             except AudioError as error:
                 value.update(status='failed', error=str(error))
             except Exception:
@@ -327,18 +407,14 @@ def register_audio_routes(app, db, login_required, user, profile_key):
         if not value or value['status'] != 'ready':
             abort(404, description='音频尚未准备好')
         if index is None:
-            path = service.directory / 'music' / (value['music'] + '.m4a')
-            if service.file_store:
-                service.file_store.load(path)
-            if not path.is_file():
-                path = path.with_suffix('.mp3')
+            path = service.music(value['music'])
         else:
             if index > len(value['steps']):
                 abort(404, description='音频不存在')
             key = value['closing_speech'] if index == len(value['steps']) else value['steps'][index]['speech']
             path = service.directory / 'speech' / (key + '.mp3')
-        if service.file_store:
-            service.file_store.load(path)
-        if not path.is_file():
+            if service.file_store:
+                service.file_store.load(path)
+        if path is None or not path.is_file():
             abort(404, description='本地音频暂不可用，请联系管理者')
         return send_file(path, mimetype='audio/mp4' if path.suffix == '.m4a' else 'audio/mpeg', conditional=True)

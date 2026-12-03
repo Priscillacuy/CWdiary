@@ -117,24 +117,41 @@ def test_private_files_and_worker_leases_survive_cache_changes(tmp_path, monkeyp
         second.load(tmp_path/'outside-root')
 
 
-def test_cloud_audio_resumes_translation_then_parallel_media_without_detached_threads(tmp_path, monkeypatch):
+def test_cloud_audio_resumes_each_clip_after_worker_restart(tmp_path, monkeypatch):
     from audio_service import AudioService
     from cloud_files import FileStore
     from activity_catalog import DEFAULT_IDS
     remote = tmp_path/'audio.sqlite3'
     monkeypatch.setattr(cloud_database.requests, 'Session', lambda: SQLiteTransport(remote))
     plan = [dict(activity_id=DEFAULT_IDS['rest'], category='rest', title='休息', description='坐一会儿。', duration_minutes=1)]
-    states = []
+    states, calls = [], []
     for phase in range(5):
         root = tmp_path/('instance-'+str(phase))
         service = AudioService(root/'audio-library')
         service.file_store = FileStore(root, 'https://test.turso.io', 'test-token')
         monkeypatch.setattr(service, 'translated_steps', lambda steps, source, target: steps)
-        monkeypatch.setattr(service, '_post_audio', lambda endpoint, body, path, **kwargs: path.write_bytes(b'ID3synthetic'))
+        def synthesize(endpoint, body, path):
+            assert endpoint.startswith('text-to-speech/')
+            calls.append(body['text'])
+            path.write_bytes(b'ID3synthetic')
+        monkeypatch.setattr(service, '_post_audio', synthesize)
         monkeypatch.setattr(service.pool, 'submit', lambda *args, **kwargs: pytest.fail('Cloud work must run inside requests'))
+        if phase == 0:
+            track = service.directory/'music/daylight.m4a'
+            track.write_bytes(b'local backing track')
+            service.file_store.upload(track)
         sid = service.prepare(1, 7, plan, 1, 'female', 'zh', 'day')
-        state = service.public(1, sid); states.append(state['status'])
-    assert states == ['preparing', 'ready', 'ready', 'ready', 'ready']
+        if phase == 1:
+            # A parallel session owns the shared provider slot during this poll.
+            with service.file_store.lease(service.directory/'speech/elevenlabs.job') as acquired:
+                assert acquired
+                state = service.public(1, sid)
+                assert not calls
+        else:
+            state = service.public(1, sid)
+        states.append(state['status'])
+    assert states == ['preparing', 'preparing', 'preparing', 'ready', 'ready']
+    assert len(calls) == 2
     assert service.ready_files(service.read(1, sid))
 
 

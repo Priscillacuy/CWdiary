@@ -1,21 +1,16 @@
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 from audio_service import AudioService, session_steps
 from image_service import ImageService
 
 
-def test_media_preparation_overlaps_independent_narrations(tmp_path, monkeypatch):
+def test_media_preparation_synthesizes_narration_in_order(tmp_path, monkeypatch):
     service = AudioService(tmp_path)
-    gate = threading.Barrier(3, timeout=3)
-    def speech(text, voice, language):
-        gate.wait()
-        return 'cached-' + text
+    speech = Mock(side_effect=lambda text, voice, language: 'cached-' + text)
     monkeypatch.setattr(service, 'speech', speech)
-    monkeypatch.setattr(service, 'music', lambda track: None)
     value = dict(steps=[dict(text='one'), dict(text='two')], closing_text='bye', voice='female', language='en', music='daylight')
     service._complete_media(value)
+    assert [call.args[0] for call in speech.call_args_list] == ['one', 'two', 'bye']
     assert [s['speech'] for s in value['steps']] == ['cached-one', 'cached-two']
     assert value['closing_speech'] == 'cached-bye'
 

@@ -119,8 +119,8 @@ python3 -m venv .venv
 
 复盘时间线右上角的小喇叭打开声音与计时面板：选择温暖女声/男声、1分钟至完整建议时长、日间/睡前祝福，先准备音频，再点击开始。背景音乐循环播放，配音时自动降低伴奏音量；到达项目边界切换语音，结束时播放对应祝福。可暂停/继续、静音、调节音乐音量、跳过或结束。关闭日记、离开当前视图或退出账号会停止播放。计时采用绝对经过时间，避免后台定时器节流造成累计漂移；浏览器关闭及设备休眠不保证准时播报。
 
-- ElevenLabs 凭证仅存本地 `.env`，模型 `eleven_v4_turbo`。仅在用户点击准备声音确认后，发送屏幕上的本次活动标题与做法，不向配音服务发送日记正文、昵称或模型生成的私人总结。
-- 本地音乐和配音存于 `instance/audio-library/`；三段原创器乐为每段120秒的AAC音频。本次 Eleven Music 接口返回402，因此这些伴奏由 `scripts/compose_local_music.py` 本地创作合成，并非 Eleven Music 输出。
+- ElevenLabs 主密钥 `ELEVENLABS_API_KEY` 与备用密钥 `ELEVENLABS_API_KEY_BACKUP` 存于本地 `.env` 或 Vercel 后端环境变量；主密钥遇限流、凭证、额度或服务异常时可切换备用密钥。配音逐段准备并缓存。模型 `eleven_v4_turbo`。仅在用户点击准备声音确认后，发送屏幕上的本次活动标题与做法，不向配音服务发送日记正文、昵称或模型生成的私人总结。
+- 本地音乐和配音存于 `instance/audio-library/`；三段原创器乐为每段120秒的AAC音频。这些伴奏由 `scripts/compose_local_music.py` 本地合成。放松会话始终复用后端现有伴奏，循环播放至结束语结束。
 - 女声/男声、中英文样本与日间/睡前结尾由 ElevenLabs v4 Turbo 生成并缓存。每次活动引导按所选公开活动、时长、声音和语言生成一次后复用。
 - 后台准备命令：`.venv/bin/python scripts/prepare_audio_library.py`；本地器乐制作：`.venv/bin/python scripts/compose_local_music.py`（需要开发依赖numpy和macOS的afconvert）。
 - 素材目录、生成提示词、库清单均不下发给浏览器；当前复盘仅按需读取所需图片和音频。音频状态与媒体接口要求登录，按用户隔离会话，可支持Range请求；没有用户端音乐库或图库列表。

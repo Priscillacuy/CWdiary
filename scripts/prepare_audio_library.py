@@ -1,4 +1,4 @@
-"""Management-only: generate reusable music and sample voices into instance/."""
+"""Management-only: check reusable music and generate sample voices into instance/."""
 import json
 import sys
 from pathlib import Path
@@ -15,6 +15,8 @@ if __name__ == '__main__':
     try:
         for key in MUSIC:
             path = service.music(key)
+            if path is None:
+                raise SystemExit('Missing local music. Run scripts/compose_local_music.py first.')
             print(f'Music ready: {key} ({path.stat().st_size} bytes)', flush=True)
         samples = []
         for language in ('zh', 'en'):
