@@ -1,4 +1,4 @@
-"""暖隅日记：本地 Flask + SQLite，使用同源会话访问 API。"""
+"""暖洋日记：本地 Flask + SQLite，使用同源会话访问 API。"""
 import functools
 import hashlib
 import json
@@ -409,10 +409,12 @@ def create_app(test_config=None):
             abort(404, description='图片不存在')
         if request.args.get('profile',user()['gender'] or 'neutral') != (user()['gender'] or 'neutral'):
             abort(404, description='图片资料已更新，请重新加载')
-        path = current_images().path(category, 'image')
+        images = current_images()
+        path = images.reference(category) or images.path(category, 'image')
         if not path.is_file():
             abort(404, description='图片尚未生成')
-        signature = path.read_bytes()[:12]
+        with path.open('rb') as file:
+            signature = file.read(12)
         mime = 'image/png' if signature.startswith(b'\x89PNG') else 'image/jpeg' if signature.startswith(b'\xff\xd8') else 'image/webp'
         return send_file(path, mimetype=mime)
 

@@ -1,4 +1,4 @@
-# 暖隅日记
+# 暖洋日记
 
 本地生活日记系统：Flask + 原生 HTML/CSS/JavaScript + SQLite。无需 Node.js、前端构建步骤或本地大模型。
 

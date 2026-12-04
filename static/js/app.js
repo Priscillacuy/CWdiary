@@ -190,32 +190,62 @@ async function loadActivityImages(target,retry=false){
   // Re-rendering a review cancels its previous polling loop without affecting generation.
   const token={};target.imageRequest=token;
   function current(){return target.imageRequest===token&&state.user?.id===uid&&visuals.every(el=>el.isConnected)&&(!target.closest('dialog')||target.closest('dialog').open);}
-  function render(images){
-    for(const visual of visuals){
-      const item=images[visual.dataset.category];if(!item)continue;
-      const status=visual.querySelector('.image-status');status.replaceChildren();
-      if(item.status==='succeeded'){
-        const img=visual.querySelector('img');
-        img.onload=()=>{if(current()){setActivityImageLoading(visual,false);status.textContent='AI 生成配图';}};
-        img.onerror=()=>{if(!current())return;setActivityImageLoading(visual,false);img.onload=null;img.onerror=null;img.src='/static/images/activities/'+visual.dataset.fallback+'.svg';status.textContent='配图加载失败，暂用示意图';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);};
-        img.alt=visual.dataset.label+' AI 配图';if(img.getAttribute('src')!==item.url)img.src=item.url;
-        if(img.getAttribute('src')===item.url&&img.complete&&img.naturalWidth){setActivityImageLoading(visual,false);status.textContent='AI 生成配图';}
-      }else if(item.status==='failed'){
-        setActivityImageLoading(visual,false);status.textContent=item.error||'配图生成失败，暂用示意图';
-        const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);
-      }else if(item.status==='unconfigured'){setActivityImageLoading(visual,false);status.textContent='图片服务未配置 · 活动示意图';}else{setActivityImageLoading(visual,true);status.textContent=AppI18N.t('正在生成配图，请耐心等待');}
+  function showPending(visual){
+    setActivityImageLoading(visual,true);
+    visual.querySelector('.image-status').textContent=AppI18N.t('正在生成配图 · 暂用示意图');
+  }
+  function showError(visual,message){
+    setActivityImageLoading(visual,false);
+    const status=visual.querySelector('.image-status');
+    status.textContent=AppI18N.t(message);
+    const button=document.createElement('button');
+    button.type='button';button.className='text-button';button.textContent=AppI18N.t('重试配图');
+    button.onclick=()=>loadActivityImages(target,true);status.append(button);
+  }
+  function render(visual,item){
+    if(!item)return;
+    const status=visual.querySelector('.image-status');
+    if(item.status==='succeeded'){
+      const caption=item.reference?'素材库配图':'AI 生成配图';
+      const img=visual.querySelector('img');
+      const ready=()=>{
+        setActivityImageLoading(visual,false);
+        img.alt=visual.dataset.label;
+        status.textContent=AppI18N.t(caption);
+      };
+      if(img.getAttribute('src')===item.url&&img.complete&&img.naturalWidth){ready();return;}
+      const generated=new Image();
+      generated.onload=()=>{if(current()){img.src=item.url;ready();}};
+      generated.onerror=()=>{if(current())showError(visual,'配图加载失败，暂用示意图');};
+      generated.src=item.url;
+    }else if(item.status==='failed'){
+      showError(visual,item.error||'配图生成失败，暂用示意图');
+    }else if(item.status==='unconfigured'){
+      setActivityImageLoading(visual,false);
+      status.textContent=AppI18N.t('活动示意图');
+    }else{
+      showPending(visual);
     }
   }
+  visuals.forEach(showPending);
   try{
-    visuals.forEach(el=>{setActivityImageLoading(el,true);el.querySelector('.image-status').textContent=AppI18N.t('正在生成配图，请耐心等待');});
-    let result=await api('/activity-images',{method:'POST',body:{categories,retry}});
-    while(current()){
-      render(result.images);
-      if(!Object.values(result.images).some(item=>['queued','running'].includes(item.status)))break;
-      await new Promise(resolve=>setTimeout(resolve,3000));if(!current())return;
-      result=await api('/activity-images?categories='+encodeURIComponent(categories.join(',')));
-    }
-  }catch(error){if(current())visuals.forEach(el=>{setActivityImageLoading(el,false);const status=el.querySelector('.image-status');status.textContent='配图暂未完成，正文与时间线已保留。';const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent='重试配图';button.onclick=()=>loadActivityImages(target,true);status.append(button);});}
+    const {images}=await api('/activity-images',{method:'POST',body:{categories,retry}});
+    if(!current())return;
+    await Promise.all(categories.map(async category=>{
+      const group=visuals.filter(visual=>visual.dataset.category===category);
+      let item=images[category];
+      try{
+        while(current()){
+          group.forEach(visual=>render(visual,item));
+          if(!item||!['queued','running'].includes(item.status))return;
+          await new Promise(resolve=>setTimeout(resolve,3000));
+          if(!current())return;
+          const result=await api('/activity-images?categories='+encodeURIComponent(category));
+          item=result.images[category];
+        }
+      }catch{if(current())group.forEach(visual=>showError(visual,'配图暂未完成，正文与时间线已保留。'));}
+    }));
+  }catch{if(current())visuals.forEach(visual=>showError(visual,'配图暂未完成，正文与时间线已保留。'));}
 }
 function reviewHTML(result,analysisId){return `<section class="review-result" data-analysis-id="${Number(analysisId)||0}"><h3>温柔复盘</h3><div class="emotions">${result.emotions.map(e=>`<span>${esc(e)}</span>`).join('')}</div><p data-user-content>${esc(result.summary)}</p>${[['food','好好吃饭'],['vitamins','一点营养科普'],['movement','让身体松一松'],['inspiration','可以看看']].map(([key,title])=>`<div class="review-section"><h4>${title}</h4><p data-user-content>${esc(result[key])}</p></div>`).join('')}${activityPlanHTML(result.activity_plan)}<p class="disclaimer">${esc(result.disclaimer)}</p>${ReviewChat.html(analysisId,result.provider)}</section>`;}
 function activateReview(target){loadActivityImages(target);ReviewChat.mount(target,{api,user:()=>state.user});}

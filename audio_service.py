@@ -99,6 +99,16 @@ def session_steps(plan, minutes, language):
     return result
 
 
+def fallback_step(step, language, source_language, opening):
+    if language == source_language:
+        return step['title'], step['text']
+    item = BY_ID.get(step['activity_id']) or BY_ID[DEFAULT_IDS[step['category']]]
+    suffix = '_en' if language == 'en' else ''
+    title = localized_text(item['name' + suffix], language)
+    description = localized_text(item['instructions' + suffix], language)
+    return title, guidance({**step, 'title': title, 'description': description}, language, opening=opening)
+
+
 class AudioService:
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -261,22 +271,22 @@ class AudioService:
     def _path(self, uid, sid):
         directory = self.directory / 'sessions' / str(uid)
         directory.mkdir(exist_ok=True)
-        path = directory / (sid + '.json')
-        if self.file_store:
-            self.file_store.load(path, refresh=True)
-        return path
+        return directory / (sid + '.json')
 
     def read(self, uid, sid):
         if not re.fullmatch(r'[a-f0-9]{64}', sid):
             return None
+        path = self._path(uid, sid)
+        if self.file_store:
+            self.file_store.load(path, refresh=True)
         try:
-            return json.loads(self._path(uid, sid).read_text())
+            return json.loads(path.read_text())
         except (OSError, ValueError):
             return None
 
     def write(self, uid, sid, value):
         path = self._path(uid, sid)
-        temporary = path.with_suffix('.tmp')
+        temporary = path.with_suffix(f'.{os.getpid()}.{threading.get_ident()}.tmp')
         temporary.write_text(json.dumps(value, ensure_ascii=False))
         temporary.replace(path)
         if self.file_store:
@@ -289,7 +299,7 @@ class AudioService:
         sid = hashlib.sha256(json.dumps([uid, analysis_id, config], sort_keys=True).encode()).hexdigest()
         if self.file_store:
             existing = self.read(uid, sid)
-            if not existing or existing['status'] == 'failed' or (existing['status'] == 'ready' and not self.ready_files(existing)):
+            if not existing or existing['status'] == 'failed':
                 self.write(uid, sid, {**config, 'status': 'preparing', 'phase': 0})
             return sid
         with self.lock:
@@ -312,7 +322,7 @@ class AudioService:
         try:
             self.select_music(value)
             value['steps'] = self.translated_steps(value['steps'], value['source_language'], value['language'])
-            self._complete_media(value)
+            self._complete_media(value, lambda: self.write(uid, sid, value))
             value['status'] = 'ready'
         except AudioError as error:
             value.update(status='failed', error=str(error))
@@ -323,25 +333,34 @@ class AudioService:
             with self.lock:
                 self.active.discard(sid)
 
-    def _complete_media(self, value):
+    def _complete_media(self, value, publish=None):
         for step in value['steps']:
             step['speech'] = self.speech(step['text'], value['voice'], value['language'])
+            if publish:
+                publish()
         value['closing_speech'] = self.speech(value['closing_text'], value['voice'], value['language'])
 
-    def public(self, uid, sid):
+    def public(self, uid, sid, *, advance=True):
         value = self.read(uid, sid)
         if value is None:
             abort(404, description='放松引导不存在')
-        if self.file_store and value['status'] == 'preparing':
+        if advance and self.file_store and value['status'] == 'preparing':
             self._advance(uid, sid)
             value = self.read(uid, sid)
         if not self.file_store and value['status'] == 'preparing' and sid not in self.active:
             value.update(status='failed', error='音频准备已中断，请重新开始')
         base = '/api/relaxation/sessions/' + sid
+        steps = []
+        for index, step in enumerate(value['steps']):
+            voice_url = f'{base}/voice/{index}' if step.get('speech') else None
+            title, script = (step['title'], step['text']) if voice_url else fallback_step(
+                step, value['language'], value['source_language'], opening=index == 0)
+            steps.append({'title': title, 'text': script, 'duration_seconds': step['duration_seconds'],
+                          'voice_url': voice_url})
         return {'session_id': sid, 'status': value['status'], 'error': value.get('error'),
                 'music_url': base + '/music', 'minutes': value['minutes'], 'language': value['language'],
-                'steps': [{k: step[k] for k in ('title', 'text', 'duration_seconds')} | {'voice_url': base + '/voice/' + str(i)} for i, step in enumerate(value['steps'])],
-                'closing': {'text': value['closing_text'], 'voice_url': base + '/voice/' + str(len(value['steps']))}}
+                'steps': steps, 'closing': {'text': value['closing_text'],
+                'voice_url': f'{base}/voice/{len(steps)}' if value.get('closing_speech') else None}}
 
     def _advance(self, uid, sid):
         """Bounded resumable work inside a live request, never a detached cloud thread."""
@@ -400,7 +419,7 @@ def register_audio_routes(app, db, login_required, user, profile_key):
         if type(minutes) is not int or not 1 <= minutes <= sum(step['duration_minutes'] for step in plan) or voice not in VOICES or mode not in ('day', 'sleep'):
             abort(400, description='请选择有效的放松时长与声音')
         sid = service.prepare(session['uid'], body['analysis_id'], plan, minutes, voice, language, mode, source_language=user()['language'])
-        return jsonify(service.public(session['uid'], sid)), 202
+        return jsonify(service.public(session['uid'], sid, advance=False)), 202
 
     @app.get('/api/relaxation/sessions/<sid>')
     @login_required
@@ -412,14 +431,20 @@ def register_audio_routes(app, db, login_required, user, profile_key):
     @login_required
     def audio_file(sid, index=None):
         value = service.read(session['uid'], sid)
-        if not value or value['status'] != 'ready':
+        if not value:
             abort(404, description='音频尚未准备好')
         if index is None:
+            try:
+                service.select_music(value)
+            except AudioError:
+                abort(404, description='本地音频暂不可用，请联系管理者')
             path = service.music(value['music'])
         else:
             if index > len(value['steps']):
                 abort(404, description='音频不存在')
-            key = value['closing_speech'] if index == len(value['steps']) else value['steps'][index]['speech']
+            key = value.get('closing_speech') if index == len(value['steps']) else value['steps'][index].get('speech')
+            if not key:
+                abort(404, description='音频尚未准备好')
             path = service.directory / 'speech' / (key + '.mp3')
             if service.file_store:
                 service.file_store.load(path)

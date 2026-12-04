@@ -2,11 +2,11 @@
 window.ReviewChat=(()=>{
   const conversations=new Map();
   const t=value=>AppI18N.t(value);
-  function greeting(){return {zh:'你好，我是暖隅。你可以谈谈这次复盘，或分享现在的心情，我会认真倾听。','zh-HK':'你好，我是暖隅。你可以談談這次回顧，或分享現在的心情，我會認真聆聽。','zh-TW':'你好，我是暖隅。你可以談談這次回顧，或分享現在的心情，我會認真傾聽。',en:"Hello, I am Warm Nook. You can discuss this review or share how you are feeling. I am here to listen."}[AppI18N.language];}
+  function greeting(){return {zh:'你好，我是小羊。你可以谈谈这次复盘，或分享现在的心情，我会认真倾听。','zh-HK':'你好，我是小羊。你可以談談這次回顧，或分享現在的心情，我會認真聆聽。','zh-TW':'你好，我是小羊。你可以談談這次回顧，或分享現在的心情，我會認真傾聽。',en:"Hello, I am Xiao Yang. You can discuss this review or share how you are feeling. I am here to listen."}[AppI18N.language];}
   const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function html(id,provider){
     if(!Number(id))return '';
-    return `<section class="review-chat" data-chat-id="${Number(id)}" data-review-model="${provider==='qwen'?'qwen':'deepseek'}" aria-label="${escape(t('和暖隅聊聊'))}"><div class="chat-heading"><div><span class="plan-eyebrow">${escape(t('这一刻，也有人听你说'))}</span><h3>${escape(t('和暖隅聊聊'))}</h3></div><div class="model-picker chat-models" role="group" aria-label="${escape(t('聊天模型'))}"></div></div><p class="chat-caption">${escape(t('想聊聊这次复盘，或说说现在的心情？都可以。'))}</p><div class="chat-messages" role="log" aria-label="${escape(t('对话记录'))}" aria-live="polite" aria-relevant="additions text"></div><p class="chat-feedback" role="status"></p><form class="chat-form"><label>${escape(t('想说的话'))}<textarea name="message" rows="3" maxlength="2000" required placeholder="${escape(t('慢慢说，我在听…'))}"></textarea></label><div class="chat-actions"><span class="chat-provider-note"></span><button type="submit" class="primary">${escape(t('发送'))}</button></div></form></section>`;
+    return `<section class="review-chat" data-chat-id="${Number(id)}" data-review-model="${provider==='qwen'?'qwen':'deepseek'}" aria-label="${escape(t('和小羊聊聊'))}"><div class="chat-heading"><div><span class="plan-eyebrow">${escape(t('这一刻，也有人听你说'))}</span><h3>${escape(t('和小羊聊聊'))}</h3></div><div class="model-picker chat-models" role="group" aria-label="${escape(t('聊天模型'))}"></div></div><p class="chat-caption">${escape(t('想聊聊这次复盘，或说说现在的心情？都可以。'))}</p><div class="chat-messages" role="log" aria-label="${escape(t('对话记录'))}" aria-live="polite" aria-relevant="additions text"></div><p class="chat-feedback" role="status"></p><form class="chat-form"><label>${escape(t('想说的话'))}<textarea name="message" rows="3" maxlength="2000" required placeholder="${escape(t('慢慢说，我在听…'))}"></textarea></label><div class="chat-actions"><span class="chat-provider-note"></span><button type="submit" class="primary">${escape(t('发送'))}</button></div></form></section>`;
   }
   function reset(){conversations.clear();}
   function mount(target,{api,user}){
@@ -23,12 +23,12 @@ window.ReviewChat=(()=>{
       function paint(){
         if(!current()||!chat.box.isConnected)return;
         const view=chat.box,log=view.querySelector('.chat-messages');log.replaceChildren();
-        function bubble(role,content){const item=document.createElement('div');item.className='chat-message chat-'+role;const label=document.createElement('span');label.className='chat-speaker';label.textContent=t(role==='user'?'你':'暖隅');const text=document.createElement('p');text.dataset.userContent='';text.textContent=content;item.append(label,text);log.append(item);}
+        function bubble(role,content){const item=document.createElement('div');item.className='chat-message chat-'+role;const label=document.createElement('span');label.className='chat-speaker';label.textContent=t(role==='user'?'你':'小羊');const text=document.createElement('p');text.dataset.userContent='';text.textContent=content;item.append(label,text);log.append(item);}
         bubble('assistant',greeting());
         chat.messages.forEach(message=>bubble(message.role,message.content));
         if(chat.pending)bubble('user',chat.pending.message);
         const feedback=view.querySelector('.chat-feedback');feedback.replaceChildren();
-        feedback.textContent=chat.error?t(chat.error):chat.busy?t('暖隅正在回复…'):chat.loading?t('正在读取对话…'):!chat.providers.length?t('尚未配置 AI 服务'):'';
+        feedback.textContent=chat.error?t(chat.error):chat.busy?t('小羊正在回复…'):chat.loading?t('正在读取对话…'):!chat.providers.length?t('尚未配置 AI 服务'):'';
         if(chat.error&&!chat.pending){const retry=document.createElement('button');retry.type='button';retry.className='text-button';retry.textContent=t('重新读取对话');retry.onclick=load;feedback.append(retry);}
         const picker=view.querySelector('.chat-models');
         const enabled=chat.busy||chat.loading?[]:chat.providers;

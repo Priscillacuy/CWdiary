@@ -19,6 +19,8 @@ from activity_catalog import CATALOG
 
 ACTIVITIES = {item['id']: item['image_prompt'] for item in CATALOG}
 PERSON_ACTIVITIES = {key for key,prompt in ACTIVITIES.items() if re.search(r'\b(person|people|friends|hands?|human)\b',prompt)}
+REFERENCE_DIR = Path(__file__).parent / 'data' / 'activity-reference'
+IMAGE_JOB_TTL = 600
 
 # Human scenes use a new cache namespace; existing object-only artwork stays reusable.
 FIGURE_POLICY_VERSION = 'warm-activity-v2-complete-figures'
@@ -90,6 +92,10 @@ class ImageService:
         return path
 
     def _read(self, category):
+        reference = self.reference(category)
+        if reference:
+            return {'status': 'succeeded', 'reference': True,
+                    'url': f'/api/activity-images/{category}/file?profile={self.gender or "neutral"}&v=reference-v1'}
         if self.path(category, 'image').exists():
             return {'status': 'succeeded', 'url': f'/api/activity-images/{category}/file?profile={self.gender or "neutral"}&v={self.cache_version(category)}'}
         try:
@@ -99,6 +105,13 @@ class ImageService:
             return value
         except (OSError, ValueError):
             return {'status': 'idle'}
+
+    def reference(self, category):
+        # Bundled, reviewed still lifes are shared across profiles.
+        if category not in ACTIVITIES or category in PERSON_ACTIVITIES:
+            return None
+        path = REFERENCE_DIR / (category + '.webp')
+        return path if path.is_file() else None
 
     def _write(self, category, value):
         path = self.path(category, 'json')
@@ -116,7 +129,7 @@ class ImageService:
                 if value['status'] in ('queued', 'running'):
                     with self.file_store.lease(self.path(category, 'lock')) as acquired:
                         if acquired:
-                            self._generate(category, value.get('task_id'), value.get('remote_url'))
+                            self._generate(category, value.get('task_id'), value.get('remote_url'), value.get('expires_at'))
             with ThreadPoolExecutor(max_workers=4) as workers:
                 list(workers.map(advance_image, categories))
         with self.lock:
@@ -126,7 +139,7 @@ class ImageService:
                 # A server restart must not leave a permanent spinner.
                 if not self.file_store and value['status'] in ('queued', 'running') and category not in self.active and not self._externally_active(category):
                     value = {'status': 'failed', 'error': '配图生成中断，请点击重试。'}
-                result[category] = {k: v for k, v in value.items() if k in ('status', 'url', 'error')}
+                result[category] = {k: v for k, v in value.items() if k in ('status', 'url', 'error', 'reference')}
             return result
 
     def _externally_active(self, category):
@@ -140,7 +153,9 @@ class ImageService:
 
     def start(self, categories, retry=False):
         if not self.key:
-            return {c: {'status': 'unconfigured', 'error': '尚未配置图片服务，暂用活动示意图。'} for c in categories}
+            return {c: value if value['status'] == 'succeeded' else
+                    {'status': 'unconfigured', 'error': '尚未配置图片服务，暂用活动示意图。'}
+                    for c, value in self.statuses(categories, advance=False).items()}
         with self.lock:
             for category in categories:
                 value = self._read(category)
@@ -148,8 +163,11 @@ class ImageService:
                     continue
                 if value['status'] == 'failed' and not retry:
                     continue
+                queued = {'status': 'queued', 'task_id': value.get('task_id'), 'remote_url': value.get('remote_url'),
+                          'expires_at': time.time() + IMAGE_JOB_TTL}
                 if self.file_store:
-                    self._write(category, {'status': 'queued', 'task_id': value.get('task_id'), 'remote_url': value.get('remote_url')})
+                    if value['status'] not in ('queued', 'running'):
+                        self._write(category, queued)
                     continue
                 handle = self.path(category, 'lock').open('a')
                 try:
@@ -159,8 +177,8 @@ class ImageService:
                     continue
                 self.file_locks[category] = handle
                 self.active.add(category)
-                self._write(category, {'status': 'queued', 'task_id': value.get('task_id'), 'remote_url': value.get('remote_url')})
-                self.pool.submit(self._generate, category, value.get('task_id'), value.get('remote_url'))
+                self._write(category, queued)
+                self.pool.submit(self._generate, category, queued['task_id'], queued['remote_url'], queued['expires_at'])
         return self.statuses(categories, advance=False)
 
     @staticmethod
@@ -230,9 +248,12 @@ class ImageService:
                        'Do not turn an object scene into a faceless or headless person.')
         return prompt
 
-    def _generate(self, category, task_id=None, remote_url=None):
+    def _generate(self, category, task_id=None, remote_url=None, expires_at=None):
+        deadline = expires_at or time.time() + IMAGE_JOB_TTL
         try:
-            self._write(category, {'status': 'running', 'task_id': task_id, 'remote_url': remote_url})
+            if time.time() >= deadline:
+                raise ImageError('配图仍未生成完成，请稍后点击重试查询。')
+            self._write(category, {'status': 'running', 'task_id': task_id, 'remote_url': remote_url, 'expires_at': deadline})
             headers = {'Authorization': f'Bearer {self.key}'}
             if remote_url:
                 value = {'status': 'succeeded', 'results': [{'url': remote_url}]}
@@ -244,7 +265,6 @@ class ImageService:
                     json={'model': self.model, 'prompt': prompt, 'images': [], 'aspectRatio': '1024x1024',
                           'quality': 'auto', 'replyType': 'json'}, timeout=(10, 180)))
             task_id = value.get('id') or task_id
-            deadline = time.monotonic() + 600
             while value.get('status') != 'succeeded':
                 task_id = value.get('id') or task_id
                 if value.get('status') in ('failed', 'error', 'cancelled'):
@@ -252,8 +272,8 @@ class ImageService:
                     raise ImageError('图片生成失败，请稍后重试。')
                 if not isinstance(task_id, str) or not task_id:
                     raise ImageError('图片服务未返回有效任务，请检查模型与接口配置。')
-                self._write(category, {'status': 'running', 'task_id': task_id})
-                if time.monotonic() >= deadline:
+                self._write(category, {'status': 'running', 'task_id': task_id, 'expires_at': deadline})
+                if time.time() >= deadline:
                     raise ImageError('配图仍未生成完成，请稍后点击重试查询。')
                 if not self.file_store:
                     time.sleep(4)
@@ -264,13 +284,13 @@ class ImageService:
                     raise ImageError('图片任务已过期，请点击重试重新生成。')
                 value = self._check_response(response)
                 if self.file_store and value.get('status') not in ('succeeded', 'failed', 'error', 'cancelled'):
-                    self._write(category, {'status': 'running', 'task_id': task_id})
+                    self._write(category, {'status': 'running', 'task_id': task_id, 'expires_at': deadline})
                     return
             results = value.get('results')
             if not isinstance(results, list) or not results or not isinstance(results[0], dict):
                 raise ImageError('图片服务没有返回图片。')
             remote_url = results[0].get('url', '')
-            self._write(category, {'status': 'running', 'task_id': task_id, 'remote_url': remote_url})
+            self._write(category, {'status': 'running', 'task_id': task_id, 'remote_url': remote_url, 'expires_at': deadline})
             content = self._download(remote_url)
             temporary = self.path(category, 'part')
             temporary.write_bytes(content)

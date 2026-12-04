@@ -131,12 +131,26 @@ def test_expired_task_can_be_regenerated(tmp_path, monkeypatch):
 
 def test_missing_local_file_keeps_download_url(tmp_path):
     service = ImageService(tmp_path)
-    service._write('read', {'status': 'succeeded', 'remote_url': 'https://cdn.example/read.png'})
-    value = service._read('read')
+    service._write('music', {'status': 'succeeded', 'remote_url': 'https://cdn.example/music.png'})
+    value = service._read('music')
     assert value['status'] == 'failed'
-    assert value['remote_url'] == 'https://cdn.example/read.png'
-    assert 'remote_url' not in service.statuses(['read'])['read']
+    assert value['remote_url'] == 'https://cdn.example/music.png'
+    assert 'remote_url' not in service.statuses(['music'])['music']
     service.pool.shutdown(wait=True)
+
+
+def test_reading_reference_serves_without_generation(app):
+    service = app.extensions['activity_images']
+    service.key = ''
+    client = app.test_client()
+    headers = auth(client)
+    result = client.post('/api/activity-images', headers=headers, json={'categories': ['read']}).json
+    reference = result['images']['read']
+    assert reference['reference'] is True and reference['status'] == 'succeeded'
+    assert app.test_client().get(reference['url']).status_code == 401
+    response = client.get(reference['url'])
+    assert response.status_code == 200 and response.mimetype == 'image/webp'
+    assert response.data.startswith(b'RIFF')
 
 
 def test_batch_and_frontend_do_not_duplicate_image_jobs(tmp_path, monkeypatch):

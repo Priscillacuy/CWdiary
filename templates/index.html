@@ -2,8 +2,8 @@
 <html lang="zh-CN" data-opencc="{{ asset_url('vendor/opencc-cn2t.js') }}">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#fffaf0"><meta name="description" content="暖隅日记，你的生活小角落。">
-  <title>暖隅日记</title><link rel="icon" type="image/png" href="/static/images/brand/favicon.png">
+  <meta name="theme-color" content="#fffaf0"><meta name="description" content="暖洋日记，你的生活小角落。">
+  <title>暖洋日记</title><link rel="icon" type="image/png" href="/static/images/brand/favicon.png">
   <link rel="stylesheet" href="{{ asset_url('css/app.css') }}">
   <link rel="stylesheet" href="{{ asset_url('css/peach-theme.css') }}">
   {% if signed_in %}
@@ -29,7 +29,7 @@
 <div class="auth-welcome" aria-hidden="true"></div>
 {% if signed_in %}
 <aside class="sidebar">
-  <a class="brand" href="/" aria-label="暖隅日记首页"><img class="brand-logo" src="/static/images/brand/cw-mark.webp" alt=""><span>暖隅日记</span></a>
+  <a class="brand" href="/" aria-label="暖洋日记首页"><img class="brand-logo" src="/static/images/brand/cw-mark.webp" alt=""><span>暖洋日记</span></a>
   <nav aria-label="主导航">
     <button class="nav-item" data-view="moods"><i data-feather="heart"></i><span>心情足迹</span></button>
     <button class="nav-item active" data-view="diary"><i data-feather="book-open"></i><span>我的日记</span></button>
@@ -102,7 +102,7 @@
 {% endif %}
 <dialog id="auth-dialog">
   <button class="icon-button close" id="auth-close" data-close="auth-dialog" aria-label="关闭" hidden><i data-feather="x"></i></button>
-  <label class="auth-language"><span>语言</span><select id="auth-language"><option value="zh">简体中文</option><option value="zh-HK">繁體中文（中國香港）</option><option value="zh-TW">繁體中文（中國台灣）</option><option value="en">English</option></select></label><div class="auth-intro"><div class="auth-brand"><img src="/static/images/brand/cw-mark.webp" alt=""><span>暖隅日记</span></div><h1>留一个角落，给自己</h1><p>记录生活，也慢慢照顾自己。</p></div><div class="dialog-heading"><h2 id="auth-title">回到你的小角落</h2></div>
+  <label class="auth-language"><span>语言</span><select id="auth-language"><option value="zh">简体中文</option><option value="zh-HK">繁體中文（中國香港）</option><option value="zh-TW">繁體中文（中國台灣）</option><option value="en">English</option></select></label><div class="auth-intro"><div class="auth-brand"><img src="/static/images/brand/cw-mark.webp" alt=""><span>暖洋日记</span></div><h1>留一个角落，给自己</h1><p>记录生活，也慢慢照顾自己。</p></div><div class="dialog-heading"><h2 id="auth-title">回到你的小角落</h2></div>
   <form id="auth-form"><label>用户名<input name="username" autocomplete="username" minlength="3" maxlength="32" required></label><label><span id="auth-password-label">密码</span><input aria-labelledby="auth-password-label" type="password" name="password" autocomplete="current-password" minlength="8" maxlength="128" required><small id="auth-password-hint" class="auth-password-hint" hidden>密码至少需要 8 位。</small></label><label id="auth-confirm-wrap" hidden>确认密码<input type="password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="128"></label><p id="auth-error" class="error" role="alert"></p><button class="primary full" id="auth-submit">登录</button></form>
   <button class="text-button full" id="auth-switch">还没有账号？注册</button>
 </dialog>

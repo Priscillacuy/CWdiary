@@ -141,6 +141,10 @@ def test_cloud_audio_resumes_each_clip_after_worker_restart(tmp_path, monkeypatc
             track.write_bytes(b'local backing track')
             service.file_store.upload(track)
         sid = service.prepare(1, 7, plan, 1, 'female', 'zh', 'day')
+        if phase == 0:
+            initial = service.public(1, sid, advance=False)
+            assert initial['status'] == 'preparing' and initial['steps'][0]['voice_url'] is None
+            assert service.read(1, sid)['phase'] == 0 and not calls
         if phase == 1:
             # A parallel session owns the shared provider slot during this poll.
             with service.file_store.lease(service.directory/'speech/elevenlabs.job') as acquired:
@@ -149,6 +153,9 @@ def test_cloud_audio_resumes_each_clip_after_worker_restart(tmp_path, monkeypatc
                 assert not calls
         else:
             state = service.public(1, sid)
+        if phase == 2:
+            assert state['status'] == 'preparing' and state['steps'][0]['voice_url']
+            assert state['closing']['voice_url'] is None
         states.append(state['status'])
     assert states == ['preparing', 'preparing', 'preparing', 'ready', 'ready']
     assert len(calls) == 2

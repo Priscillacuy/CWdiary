@@ -90,7 +90,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px 8px;bord
 #large-chart{width:100%;height:280px}
 #trend-description{line-height:1.8}
 .period-review{padding:30px 0}
-.period-review form{display:flex;align-items:flex-end;gap:16px;margin:22px 0}
+#period-review-form{display:flex;align-items:flex-end;gap:16px;margin:22px 0}
 .period-review label{display:grid;gap:8px;font-size:13px}
 .period-review input{background:var(--soft)}
 dialog{border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--coffee);padding:34px;width:410px;max-width:calc(100vw - 28px);max-height:calc(100dvh - 40px);box-shadow:0 18px 90px #4f382e21}
@@ -210,7 +210,7 @@ main{margin:0;padding:16px 16px 0}
 .calendar{max-width:340px;width:100%;justify-self:center}
 .weekly canvas{height:180px}
 .weekly{padding:0}
-.period-review form{flex-wrap:wrap;gap:12px}
+#period-review-form{flex-wrap:wrap;gap:12px}
 .period-review label{flex:1;min-width:130px}
 .period-review .primary{width:100%}
 .editor-dialog{--editor-x:20px;--editor-y:20px}
@@ -303,17 +303,17 @@ dialog{padding:28px}
 @media(min-width:701px) and (max-width:1000px){.settings-grid{grid-template-columns:minmax(180px,.8fr) minmax(250px,1.2fr)}.settings-card{padding:20px}.security-card{grid-column:1/-1}.security-card form{grid-template-columns:repeat(3,minmax(0,1fr))}.security-card .form-status{grid-column:2/-1}}
 @media(min-width:601px) and (max-width:700px){.settings-grid{grid-template-columns:1fr}}
 
-.activity-visual{position:relative}.activity-visual.is-loading>img{visibility:hidden}
-.activity-loader{position:absolute;inset:0 0 auto;aspect-ratio:1;max-height:calc(100% - 28px);display:flex;align-items:center;justify-content:center;border-radius:12px;background:#fff3e3}
-.activity-loader img{display:block;width:82px;height:82px;max-width:85%;max-height:85%;aspect-ratio:1;object-fit:contain;background:transparent;border-radius:0}
-@media(max-width:600px){.activity-loader{aspect-ratio:4/3}.activity-loader img{width:100px;height:100px}}
-.activity-visual.is-loading .image-status{display:block;text-align:center;text-wrap:balance;line-height:1.7}
+.activity-visual{position:relative}
+.activity-loader{position:absolute;top:6px;right:6px;width:42px;height:42px;display:grid;place-items:center;border:1px solid #ead2b7;border-radius:50%;background:#fff3e3}
+.activity-loader img{display:block;width:38px;height:38px;aspect-ratio:1;object-fit:contain;background:transparent;border-radius:0}
+.activity-visual.is-loading .image-status{display:block;line-height:1.7}
 /* Follow-up conversations keep the review's quiet, warm card styling. */
-.review-chat{margin-top:28px;padding:24px;border:1px solid #e8cbb0;border-radius:20px;background:#fff9ef}
-.chat-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.review-chat{width:50%;margin:28px auto 0;padding:24px;border:1px solid #e8cbb0;border-radius:20px;background:#fff9ef}
+.chat-heading{display:flex;align-items:flex-start;flex-wrap:wrap;justify-content:space-between;gap:12px}
+.chat-heading>div:first-child{flex:1 1 12rem}
 .chat-heading h3{margin:6px 0 0}
 .chat-caption,.chat-actions>span{color:#957c65;font-size:.85rem;line-height:1.7}
-.chat-messages{max-height:380px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;margin:20px 0;scrollbar-color:#d3b18a #fff5e6}
+.chat-messages{max-height:1520px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;margin:20px 0;scrollbar-color:#d3b18a #fff5e6}
 .chat-message{max-width:88%;border-radius:16px;padding:13px 16px;background:#f6ead8;overflow-wrap:anywhere}
 .chat-user{align-self:flex-end;background:#e9edda}.chat-assistant{align-self:flex-start}
 .chat-speaker{font-size:.75rem;color:#957c65}.chat-message p{margin:7px 0 0;line-height:1.8;white-space:pre-wrap;font-size:.92rem}
@@ -321,6 +321,7 @@ dialog{padding:28px}
 .chat-feedback{min-height:1.5em;font-size:.85rem;color:#947051}.chat-feedback button{margin-left:8px}
 .chat-form{margin:0}.chat-form label{display:block;font-size:.85rem}.chat-form textarea{display:block;width:100%;min-height:96px;margin-top:8px;resize:vertical;background:#fffcf6}
 .chat-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:12px}.chat-actions .primary{flex-shrink:0}
+@media(max-width:760px){.review-chat{width:100%}.chat-messages{max-height:70dvh}}
 @media(max-width:600px){.review-chat{padding:18px 14px}.chat-message{max-width:96%}.chat-actions{align-items:stretch;flex-direction:column;gap:10px}.chat-actions .primary{align-self:flex-end}.chat-heading{gap:8px}}
 
 .model-picker{display:flex;flex-wrap:wrap;gap:6px}
@@ -328,7 +329,6 @@ dialog{padding:28px}
 .model-picker button{border:1px solid #d7b494;border-radius:20px;padding:7px 13px;min-height:38px;color:#735139;font-size:13px;background:#fffaf2}
 .model-picker button[aria-pressed="true"]{border-color:#a97243;background:#f2d9b6;color:#553922;font-weight:600}
 .model-picker button:disabled{cursor:default}
-@media(max-width:450px){.chat-heading{align-items:flex-start;flex-wrap:wrap}}
 
 @font-face{font-family:"CW Diary Auth";font-style:normal;font-weight:100 900;font-display:swap;src:url("../fonts/source-han-sans/auth.woff2") format("woff2")}
 .signed-out #auth-dialog{--ui-font:"CW Diary Auth","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--sans:var(--ui-font);--serif:var(--ui-font);font-family:var(--ui-font)}

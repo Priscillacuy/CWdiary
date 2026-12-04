@@ -3,6 +3,8 @@ window.RelaxationPlayer=(()=>{
   'use strict';
   let active=null,pending=null,preparation=0;
   const t=value=>AppI18N.t(value);
+  const narrationLocales={zh:'zh-CN','zh-HK':'yue-HK','zh-TW':'zh-TW',en:'en'};
+  const voicePreparationLimit=7500;
   const languageNames={zh:'普通话（简体中文）','zh-HK':'粤语（中国香港）','zh-TW':'国语（中国台湾）',en:'English'};
   const selectedLanguage=plan=>plan.querySelector('.relax-language').value==='auto'?AppI18N.language:plan.querySelector('.relax-language').value;
   function languageHint(plan){plan.querySelector('.relax-language-current').textContent=t('当前朗读：')+t(languageNames[selectedLanguage(plan)]);}
@@ -40,6 +42,7 @@ window.RelaxationPlayer=(()=>{
     if(pending){pending.querySelector('.relax-main').disabled=false;enableSettings(pending,true);setButton(pending,'准备声音');status(pending,message);pending=null;}
     if(!active)return;
     const a=active;active=null;clearInterval(a.interval);a.clock?.stop();
+    if(a.narration)clearAnnouncement(a);
     for(const audio of [a.music,a.narration])if(audio){audio.pause();audio.removeAttribute('src');audio.load();audio.remove();}
     a.plan.querySelectorAll('.plan-step').forEach(el=>el.classList.remove('is-current','is-complete'));
     restoreTimeline(a);
@@ -58,11 +61,42 @@ window.RelaxationPlayer=(()=>{
     if(a.finished)a.music.pause();
     volumes(a);
   }
+  function clearAnnouncement(a){
+    a.announcement=(a.announcement||0)+1;
+    clearTimeout(a.voiceTimer);
+    a.narration.onended=null;a.narration.onerror=null;a.narration.pause();
+    if(a.deviceVoice){a.deviceVoice=null;window.speechSynthesis.cancel();}
+    a.speaking=false;
+  }
+  function deviceNarration(a,item){
+    const locale=narrationLocales[a.data.language];
+    const voice=window.speechSynthesis?.getVoices().find(option=>option.localService&&(
+      a.data.language==='zh-HK'?/^(yue\b|zh[-_]HK\b)/i.test(option.lang):
+      option.lang.replaceAll('_','-').toLowerCase().startsWith(locale.toLowerCase())));
+    if(!voice||a.muted){
+      narrationEnded(a);
+      if(!voice&&!a.muted&&!a.finished)status(a.plan,a.data.status==='preparing'?'语音仍在准备，可先使用文字引导与计时。':'语音暂不可用，文字引导与计时仍在继续。');
+      return;
+    }
+    const utterance=new SpeechSynthesisUtterance(item.text);
+    utterance.voice=voice;utterance.lang=voice.lang;utterance.rate=0.85;
+    a.deviceVoice=utterance;a.speaking=true;volumes(a);
+    utterance.onend=utterance.onerror=()=>{if(active===a&&a.deviceVoice===utterance){a.deviceVoice=null;narrationEnded(a);}};
+    window.speechSynthesis.speak(utterance);
+  }
   function announce(a,item){
     if(active!==a)return;
+    clearAnnouncement(a);
+    a.resumeItem=null;
     a.plan.querySelector('.relax-transcript').textContent=item.text;
-    a.narration.pause();a.narration.src=item.voice_url;a.speaking=true;volumes(a);
-    a.narration.play().catch(error=>{if(active===a&&error.name!=='AbortError'){narrationEnded(a);status(a.plan,'语音播放被阻止，请暂停后继续；文字引导与计时仍可使用。');}});
+    if(!item.voice_url){deviceNarration(a,item);return;}
+    const id=a.announcement;
+    const fallback=()=>{if(active!==a||a.announcement!==id)return;clearAnnouncement(a);deviceNarration(a,item);};
+    a.narration.src=item.voice_url;a.speaking=true;volumes(a);
+    a.narration.onended=()=>{if(active===a&&a.announcement===id)narrationEnded(a);};
+    a.narration.onerror=fallback;
+    a.voiceTimer=setTimeout(fallback,2500);
+    a.narration.play().then(()=>{if(a.announcement===id)clearTimeout(a.voiceTimer);},fallback);
   }
   function update(a){
     if(active!==a)return;
@@ -88,8 +122,6 @@ window.RelaxationPlayer=(()=>{
     const now=new Date(),time=a.plan.querySelector('.plan-start input');time.value=`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;updatePlanTime(time);
     a.music=new Audio(a.data.music_url);a.music.loop=true;a.music.preload='auto';a.narration=new Audio();a.narration.preload='auto';a.muted=false;a.index=-1;a.finished=false;a.speaking=false;
     a.music.className='relax-music';a.narration.className='relax-narration';a.music.hidden=true;a.narration.hidden=true;a.plan.querySelector('.relax-controls').append(a.music,a.narration);
-    a.narration.onended=()=>{if(active===a)narrationEnded(a);};
-    a.narration.onerror=()=>{if(active!==a)return;narrationEnded(a);status(a.plan,'语音暂不可用，文字引导与计时仍在继续。');};
     a.music.onerror=()=>{if(active===a)status(a.plan,'音乐暂不可用，语音引导与计时仍在继续。');};
     volumes(a);a.clock=new RelaxationClock(a.data.steps.map(step=>step.duration_seconds));a.clock.start();
     enableSettings(a.plan,false);setButton(a.plan,'暂停');a.plan.querySelector('.relax-next').hidden=false;a.plan.querySelector('.relax-next').disabled=false;a.plan.querySelector('.relax-stop').hidden=false;
@@ -98,24 +130,39 @@ window.RelaxationPlayer=(()=>{
   }
   async function loadAudio(plan,serial){
     const body={analysis_id:Number(plan.closest('.review-result').dataset.analysisId),minutes:Number(plan.querySelector('.relax-minutes').value),voice:plan.querySelector('.relax-voice').value,mode:plan.querySelector('.relax-mode').value,language:selectedLanguage(plan),consent:true};
-    let data=await api('/relaxation/prepare',{method:'POST',body});
-    while(data.status==='preparing'){
-      await new Promise(resolve=>setTimeout(resolve,1500));
-      if(serial!==preparation||!plan.isConnected||plan.closest('dialog')&&!plan.closest('dialog').open)return null;
-      data=await api('/relaxation/sessions/'+data.session_id);
-    }
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),9000);
+    const started=Date.now();
+    let data;
+    try{data=await api('/relaxation/prepare',{method:'POST',body,signal:controller.signal});}
+    finally{clearTimeout(timeout);}
     if(serial!==preparation)return null;
-    if(data.status!=='ready')throw new Error(data.error||'声音准备未完成，请重试');
     if(data.language!==body.language)throw new Error('朗读语言不一致，请重新准备声音');
-    return data;
+    const progress={data};
+    const remaining=Math.max(0,voicePreparationLimit-(Date.now()-started));
+    let timer;
+    const polling=(async()=>{
+      while(progress.data.status==='preparing'&&serial===preparation&&plan.isConnected&&!plan.closest('[hidden]')){
+        try{progress.data=await api('/relaxation/sessions/'+data.session_id);}
+        catch{break;}
+        if(progress.data.steps[0].voice_url||progress.data.status!=='preparing')progress.firstReady?.();
+        if(progress.data.status==='preparing')await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+    })();
+    try{
+      if(data.status==='preparing'&&!data.steps[0].voice_url&&remaining){
+        await Promise.race([polling,new Promise(resolve=>{progress.firstReady=resolve;timer=setTimeout(resolve,remaining);})]);
+      }
+    }finally{clearTimeout(timer);delete progress.firstReady;}
+    return serial===preparation?progress:null;
   }
   async function prepare(plan){
     stop();const serial=++preparation;const main=plan.querySelector('.relax-main');
     const input=plan.querySelector('.relax-minutes');if(!input.reportValidity())return;
     pending=plan;main.disabled=true;enableSettings(plan,false);languageHint(plan);status(plan,'正在准备本次声音，请稍候…');
     try{
-      const data=await loadAudio(plan,serial);if(!data)return;
-      plan.relaxData=data;active={plan,data,clock:null};setButton(plan,'开始放松');status(plan,'声音已准备好，点击开始放松。');
+      const progress=await loadAudio(plan,serial);if(!progress)return;
+      active={plan,progress,get data(){return this.progress.data;},clock:null};setButton(plan,'开始放松');
+      status(plan,progress.data.steps[0].voice_url?'声音已准备好，点击开始放松。':'可以开始，语音生成期间会使用设备朗读或文字提示。');
     }catch(error){if(serial===preparation)status(plan,error.message);}
     finally{if(serial===preparation){pending=null;main.disabled=false;if(!active?.clock)enableSettings(plan,true);}}
   }
@@ -123,28 +170,28 @@ window.RelaxationPlayer=(()=>{
     languageHint(plan);
     if(active?.plan!==plan||!active.clock){
       if(active?.plan===plan||pending===plan)stop();
-      plan.relaxData=null;plan.querySelector('.relax-main').disabled=false;enableSettings(plan,true);setButton(plan,'准备声音');status(plan,'朗读语言已更改，请准备新语言声音。');return;
+      plan.querySelector('.relax-main').disabled=false;enableSettings(plan,true);setButton(plan,'准备声音');status(plan,'朗读语言已更改，请准备新语言声音。');return;
     }
     const a=active,serial=++preparation,main=plan.querySelector('.relax-main');
     if(a.switchRunning===undefined)a.switchRunning=a.clock.snapshot().phase==='running';
-    pending=plan;a.clock.pause();a.music.pause();a.narration.pause();main.disabled=true;
+    pending=plan;a.clock.pause();a.music.pause();clearAnnouncement(a);main.disabled=true;
     plan.querySelector('.relax-next').disabled=true;status(plan,'正在切换朗读语言，计时已暂停…');
     try{
-      const data=await loadAudio(plan,serial);if(!data||active!==a)return;
-      a.data=data;plan.relaxData=data;
-      const view=a.clock.snapshot(),item=data.steps[view.index];a.index=-1;
-      if(view.phase==='finished'){a.music.play().catch(()=>{});announce(a,data.closing);setButton(plan,'重新开始');status(plan,'放松时间结束了，谢谢你照顾自己。');}
+      const progress=await loadAudio(plan,serial);if(!progress||active!==a)return;
+      a.progress=progress;
+      const view=a.clock.snapshot();a.index=-1;
+      if(view.phase==='finished'){a.music.play().catch(()=>{});announce(a,a.data.closing);setButton(plan,'重新开始');status(plan,'放松时间结束了，谢谢你照顾自己。');}
       else if(a.switchRunning){a.clock.resume();a.music.play().catch(()=>{});setButton(plan,'暂停');plan.querySelector('.relax-next').disabled=false;update(a);}
-      else{a.index=view.index;a.narration.src=item.voice_url;a.speaking=true;volumes(a);plan.querySelector('.relax-transcript').textContent=item.text;setButton(plan,'继续');status(plan,'已暂停，继续后将使用新语言朗读。');}
+      else{a.index=view.index;a.resumeItem=view.index;plan.querySelector('.relax-transcript').textContent=a.data.steps[view.index].text;setButton(plan,'继续');status(plan,'已暂停，继续后将使用新语言朗读。');}
       delete a.switchRunning;
-    }catch(error){if(serial===preparation){stop();plan.relaxData=null;setButton(plan,'准备声音');status(plan,error.message);}}
+    }catch(error){if(serial===preparation){stop();setButton(plan,'准备声音');status(plan,error.message);}}
     finally{if(serial===preparation){pending=null;main.disabled=false;}}
   }
   function main(plan){
     if(active?.plan===plan&&active.clock){
       const a=active,view=a.clock.snapshot();
-      if(view.phase==='running'){a.clock.pause();a.music.pause();a.narration.pause();plan.querySelector('.relax-next').disabled=true;setButton(plan,'继续');status(plan,'已暂停，准备好后继续。');}
-      else if(view.phase==='paused'){const resumed=a.clock.resume();remainingSchedule(a,resumed);a.music.play().catch(()=>{});if(a.speaking)a.narration.play().catch(()=>{});plan.querySelector('.relax-next').disabled=false;setButton(plan,'暂停');status(plan,'放松正在继续，按照自己的节奏就好。');update(a);}
+      if(view.phase==='running'){a.clock.pause();a.music.pause();a.resumeItem=a.speaking?view.index:null;clearAnnouncement(a);plan.querySelector('.relax-next').disabled=true;setButton(plan,'继续');status(plan,'已暂停，准备好后继续。');}
+      else if(view.phase==='paused'){const resumed=a.clock.resume();remainingSchedule(a,resumed);a.music.play().catch(()=>{});if(a.resumeItem===view.index)announce(a,a.data.steps[view.index]);plan.querySelector('.relax-next').disabled=false;setButton(plan,'暂停');status(plan,'放松正在继续，按照自己的节奏就好。');update(a);}
       else{stop();prepare(plan);}return;
     }
     if(active?.plan===plan&&active.data){start(active);return;}
@@ -154,7 +201,7 @@ window.RelaxationPlayer=(()=>{
     const plan=event.target.closest('.activity-plan');if(!plan)return;
     if(event.target.closest('.relax-speaker')){
       const panel=plan.querySelector('.relax-controls'),button=plan.querySelector('.relax-speaker');
-      if(active?.plan===plan&&active.clock&&!active.finished){active.muted=!active.muted;volumes(active);button.innerHTML=icon(active.muted?'volume-x':'volume-2');button.setAttribute('aria-label',t(active.muted?'恢复声音':'静音'));button.setAttribute('aria-pressed',String(!active.muted));}
+      if(active?.plan===plan&&active.clock&&!active.finished){active.muted=!active.muted;if(active.muted&&active.deviceVoice)clearAnnouncement(active);volumes(active);button.innerHTML=icon(active.muted?'volume-x':'volume-2');button.setAttribute('aria-label',t(active.muted?'恢复声音':'静音'));button.setAttribute('aria-pressed',String(!active.muted));}
       else{panel.hidden=!panel.hidden;button.setAttribute('aria-expanded',String(!panel.hidden));}
     }
     if(event.target.closest('.relax-main'))main(plan);
@@ -166,10 +213,10 @@ window.RelaxationPlayer=(()=>{
     }
   });
   document.addEventListener('input',event=>{if(event.target.matches('.relax-level')&&active?.music&&active.plan===event.target.closest('.activity-plan'))volumes(active);});
-  document.addEventListener('change',event=>{if(event.target.matches('.relax-language')){languageChanged(event.target.closest('.activity-plan'));return;}if(event.target.matches('.relax-settings input,.relax-settings select')){const plan=event.target.closest('.activity-plan');if(active?.plan===plan)stop();plan.relaxData=null;setButton(plan,'准备声音');status(plan,'设置已更改，请重新准备声音。');}});
+  document.addEventListener('change',event=>{if(event.target.matches('.relax-language')){languageChanged(event.target.closest('.activity-plan'));return;}if(event.target.matches('.relax-settings input,.relax-settings select')){const plan=event.target.closest('.activity-plan');if(active?.plan===plan)stop();setButton(plan,'准备声音');status(plan,'设置已更改，请重新准备声音。');}});
   document.addEventListener('app:languagechange',()=>{document.querySelectorAll('.activity-plan').forEach(plan=>{if(plan.querySelector('.relax-language')?.value==='auto')languageChanged(plan);});});
   document.addEventListener('visibilitychange',()=>{if(active?.clock)update(active);});
-  document.addEventListener('close',event=>{if(event.target.id!=='editor-dialog')return;if(active?.plan&&event.target.contains(active.plan))stop();else preparation++;},true);
+  document.addEventListener('close',event=>{if(event.target.id==='editor-dialog'&&(event.target.contains(active?.plan)||event.target.contains(pending)))stop();},true);
   window.addEventListener('pagehide',()=>stop());
   return {controls,speaker,stop};
 })();
